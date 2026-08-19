@@ -705,16 +705,19 @@ def auth():
         return jsonify({"error": "Incorrect password"}), 401
     return jsonify({"token": _make_hmac(pw), "auth_required": True})
 
-@app.route("/ping", methods=["GET"])
-def ping():
-    return jsonify({
-        "ok": True,
-        "model": ANTHROPIC_MODEL,
-        "anthropic":     bool(ANTHROPIC_API_KEY and not ANTHROPIC_API_KEY.startswith("YOUR_")),
-        "dropbox_uwm":   bool(dropbox_token("uwm")),
-        "dropbox_team":  bool(dropbox_token("team")),
-        "auth_required": bool(CFG.get("SITE_PASSWORD", "").strip()),
-    })
+   @app.route("/ping", methods=["GET"])
+   def ping():
+       return jsonify({
+           "ok": True,
+           "model": ANTHROPIC_MODEL,
+           "anthropic":     bool(ANTHROPIC_API_KEY and not ANTHROPIC_API_KEY.startswith("YOUR_")),
+           "dropbox_uwm":   bool(dropbox_token("uwm")),
+           "dropbox_team":  bool(dropbox_token("team")),
+           "auth_required": bool(CFG.get("SITE_PASSWORD", "").strip()),
+           "has_app_key":       bool(DROPBOX_APP_KEY),
+           "has_app_secret":    bool(DROPBOX_APP_SECRET),
+           "has_refresh_token": bool(DROPBOX_REFRESH_TOKEN),
+       })
 
 # ── KB Chat Proxy ────────────────────────────────────────────
 # Proxies chat requests from the Simpson Team KB (static HTML,
