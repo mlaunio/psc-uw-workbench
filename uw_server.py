@@ -669,6 +669,40 @@ def call_claude_label(b64_small, original_filename):
     return json.loads(text.replace("```json","").replace("```","").strip())
 
 # ── Dropbox helpers ──────────────────────────────────────────
+# NOTE: Without a Dropbox-API-Path-Root header, the raw HTTP API resolves
+# every path (e.g. "/PSC Team Folder/...") against the user's individual
+# HOME namespace — NOT the root namespace where shared/team-mounted
+# folders like "PSC Team Folder" actually live. That mismatch means
+# "/PSC Team Folder/..." looks valid but silently auto-creates a brand
+# new, private folder tree of that name inside the user's own personal
+# Dropbox space instead of writing into the real shared team folder.
+# We fetch the account's real root_namespace_id once and pin every
+# Dropbox API call to it so paths resolve the same way they do in the
+# Dropbox web/desktop app.
+_DBX_ROOT_NS_CACHE = {"id": ""}
+
+def _dropbox_root_namespace_id(token):
+    if _DBX_ROOT_NS_CACHE["id"]:
+        return _DBX_ROOT_NS_CACHE["id"]
+    if not token:
+        return ""
+    try:
+        r = requests.post(
+            "https://api.dropboxapi.com/2/users/get_current_account",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=10,
+        )
+        if r.status_code != 200:
+            print(f"  ~ Dropbox root namespace lookup failed: HTTP {r.status_code} — {r.text[:120]}")
+            return ""
+        ns_id = (r.json().get("root_info") or {}).get("root_namespace_id", "")
+        if ns_id:
+            _DBX_ROOT_NS_CACHE["id"] = ns_id
+        return ns_id
+    except Exception as e:
+        print(f"  ~ Dropbox root namespace lookup failed: {e}")
+        return ""
+
 def dbx_headers(token, json_arg=None, content=False):
     h = {"Authorization": f"Bearer {token}"}
     if content:
@@ -676,6 +710,9 @@ def dbx_headers(token, json_arg=None, content=False):
         h["Dropbox-API-Arg"] = json.dumps(json_arg)
     else:
         h["Content-Type"] = "application/json"
+    ns_id = _dropbox_root_namespace_id(token)
+    if ns_id:
+        h["Dropbox-API-Path-Root"] = json.dumps({".tag": "root", "root": ns_id})
     return h
 
 def dbx_create_folder(token, path):
@@ -756,16 +793,18 @@ def auth():
 
 @app.route("/ping", methods=["GET"])
 def ping():
+    team_token = dropbox_token("team")
     return jsonify({
         "ok": True,
         "model": ANTHROPIC_MODEL,
         "anthropic":     bool(ANTHROPIC_API_KEY and not ANTHROPIC_API_KEY.startswith("YOUR_")),
         "dropbox_uwm":   bool(dropbox_token("uwm")),
-        "dropbox_team":  bool(dropbox_token("team")),
+        "dropbox_team":  bool(team_token),
         "auth_required": bool(CFG.get("SITE_PASSWORD", "").strip()),
         "has_app_key":       bool(DROPBOX_APP_KEY),
         "has_app_secret":    bool(DROPBOX_APP_SECRET),
         "has_refresh_token": bool(DROPBOX_REFRESH_TOKEN),
+        "dropbox_root_namespace_id": _dropbox_root_namespace_id(team_token) or None,
     })
 
 # ── KB Chat Proxy ────────────────────────────────────────────
