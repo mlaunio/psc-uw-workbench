@@ -1,0 +1,18 @@
+# ============================================================
+#  UW Workbench — config.txt
+#  Edit the VALUES only, then restart start_workbench.bat.
+#  The server reads this file once on startup (no hot-reload).
+#  Save as UTF-8 (Notepad does this by default).
+# ============================================================
+
+# Anthropic API key
+ANTHROPIC_API_KEY=YOUR_ANTHROPIC_API_KEY_HERE
+
+# Dropbox — Team / Danielle Golden account -> /Danielle Golden/C2/CLIENTS - LOAN FILES/
+# Token expires every few hours — paste fresh token here, then restart start_workbench.bat
+DROPBOX_TOKEN_TEAM=YOUR_DROPBOX_TOKEN_HERE
+
+# Server settings
+PORT=5833
+ANTHROPIC_MODEL=claude-sonnet-4-6
+ANTHROPIC_MODEL_INCOME=claude-opus-4-6

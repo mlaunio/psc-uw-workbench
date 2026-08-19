@@ -1,0 +1,1047 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PSC Workbench</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap');
+
+  :root {
+    --bg:           #FAFAF7;
+    --panel:        #ffffff;
+    --ink:          #111412;
+    --ink-soft:     #6B7370;
+    --ink-muted:    #A3A8A4;
+    --line:         #E8E8E3;
+    --char:         #111412;
+    --char-hover:   #262B28;
+    --gold:         #B8935A;
+    --gold-deep:    #8F6E3E;
+    --gold-light:   #FAF5EC;
+    --gold-border:  #E3D3B8;
+    --teal-light:   #FAF5EC;
+    --teal-dark:    #8F6E3E;
+    --teal-dim:     #FAF5EC;
+    --green-deep:   #111412;
+    --green-mid:    #B8935A;
+    --green-light:  #FAF5EC;
+    --green-border: #E3D3B8;
+    --green-accent: #B8935A;
+    --gold-dim:     #E3D3B8;
+    --amber:        #b45309;
+    --amber-light:  #FFFBEB;
+    --red:          #C2452D;
+    --red-light:    #FCF0ED;
+    --green:        #3D7A50;
+    --shadow:       0 1px 2px rgba(17,20,18,.04), 0 4px 16px rgba(17,20,18,.05);
+    --shadow-lg:    0 8px 32px rgba(17,20,18,.10);
+    --radius:       16px;
+    --mono:         ui-monospace, 'SF Mono', Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ══════════ HOME / LAUNCHER ══════════ */
+  #home-screen {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 24px;
+    background:
+      radial-gradient(1100px 500px at 50% -10%, rgba(184,147,90,.10), transparent 60%),
+      var(--bg);
+  }
+  #home-screen.hidden { display: none; }
+
+  .home-mark {
+    display: flex; flex-direction: column; align-items: center;
+    margin-bottom: 48px;
+  }
+  .home-logo {
+    width: 62px; height: 62px;
+    background: var(--char);
+    border-radius: 16px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px; font-weight: 800; color: var(--gold);
+    letter-spacing: .05em;
+    font-family: 'Inter', sans-serif;
+    box-shadow: 0 8px 28px rgba(17,20,18,.25);
+    margin-bottom: 22px;
+  }
+  .home-title {
+    font-family: 'Fraunces', Georgia, serif;
+    font-size: 34px;
+    font-weight: 700;
+    letter-spacing: -.01em;
+    color: var(--ink);
+    margin: 0;
+  }
+  .home-sub {
+    font-size: 12px; font-weight: 600;
+    letter-spacing: .16em; text-transform: uppercase;
+    color: var(--gold-deep);
+    margin-top: 8px;
+  }
+
+  .launcher {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 340px));
+    gap: 20px;
+    justify-content: center;
+    width: 100%;
+    max-width: 760px;
+  }
+  .launch-card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 34px 30px 30px;
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+    transition: all .22s cubic-bezier(.3,.8,.3,1);
+    box-shadow: var(--shadow);
+    position: relative;
+    overflow: hidden;
+  }
+  .launch-card::after {
+    content: '→';
+    position: absolute;
+    top: 30px; right: 28px;
+    font-size: 20px;
+    color: var(--ink-muted);
+    transition: all .22s;
+  }
+  .launch-card:hover {
+    transform: translateY(-4px);
+    border-color: var(--gold-border);
+    box-shadow: 0 16px 44px rgba(17,20,18,.12);
+  }
+  .launch-card:hover::after { color: var(--gold); transform: translateX(4px); }
+  .launch-num {
+    font-family: 'Fraunces', Georgia, serif;
+    font-size: 15px; font-weight: 700;
+    color: var(--gold);
+    margin-bottom: 20px;
+  }
+  .launch-name {
+    font-family: 'Fraunces', Georgia, serif;
+    font-size: 23px; font-weight: 700;
+    color: var(--ink);
+    margin-bottom: 8px;
+    letter-spacing: -.01em;
+  }
+  .launch-desc {
+    font-size: 13px;
+    color: var(--ink-soft);
+    line-height: 1.6;
+  }
+  .home-foot {
+    margin-top: 52px;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 11.5px; color: var(--ink-muted); font-weight: 500;
+  }
+
+  /* ══════════ TOOL VIEW ══════════ */
+  #tool-view { display: none; }
+  #tool-view.visible { display: block; }
+
+  .toolstrip {
+    background: var(--char);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 22px;
+    min-height: 54px;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+  .back-btn {
+    border: 1px solid rgba(255,255,255,.16);
+    background: rgba(255,255,255,.06);
+    color: #fff;
+    border-radius: 100px;
+    padding: 7px 16px;
+    font-size: 12.5px; font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all .15s;
+    display: inline-flex; align-items: center; gap: 7px;
+  }
+  .back-btn:hover { background: rgba(255,255,255,.13); }
+  .toolstrip-title {
+    font-family: 'Fraunces', Georgia, serif;
+    font-size: 16.5px; font-weight: 700;
+    letter-spacing: -.01em;
+  }
+  .toolstrip-title .gold { color: var(--gold); }
+
+  .server-dot {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 11px; font-weight: 500;
+    background: rgba(255,255,255,.07);
+    border: 1px solid rgba(255,255,255,.10);
+    padding: 6px 13px; border-radius: 100px;
+    margin-left: auto;
+    color: rgba(255,255,255,.75);
+  }
+  .server-dot .dot { width: 7px; height: 7px; border-radius: 50%; background: #E5C374; }
+  .server-dot.online .dot { background: #7FBF8F; box-shadow: 0 0 8px rgba(127,191,143,.7); }
+  .server-dot.offline .dot { background: #E58877; box-shadow: 0 0 8px rgba(229,136,119,.6); }
+
+  /* hidden legacy tab buttons still drive panel switching */
+  .tabs { display: none; }
+  .tab { display: none; }
+
+  .wrap { max-width: 900px; margin: 0 auto; padding: 34px 26px 90px; }
+  .panel { display: none; }
+  .panel.active { display: block; animation: fadeUp .3s cubic-bezier(.22,.9,.35,1); }
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(10px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 26px 28px;
+    box-shadow: var(--shadow);
+    margin-bottom: 16px;
+  }
+
+  .section-eyebrow {
+    font-size: 10.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--gold-deep); margin-bottom: 18px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .section-eyebrow::before {
+    content: '';
+    width: 22px; height: 3px; border-radius: 3px;
+    background: linear-gradient(90deg, var(--gold), var(--gold-border));
+  }
+
+  .field-label {
+    display: block; font-size: 12px; font-weight: 600; color: var(--ink-soft);
+    margin-bottom: 6px;
+  }
+  input[type="text"], textarea {
+    width: 100%; padding: 11px 14px;
+    border: 1.5px solid var(--line); border-radius: 11px;
+    font-size: 14px; font-family: inherit; color: var(--ink);
+    background: #FCFCFA;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  input[type="text"]:focus, textarea:focus {
+    outline: none; border-color: var(--gold); background: #fff;
+    box-shadow: 0 0 0 4px rgba(184,147,90,.12);
+  }
+
+  .row { display: flex; gap: 16px; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 200px; }
+
+  .acct-toggle { display: flex; gap: 10px; }
+  .acct-btn {
+    flex: 1; padding: 13px 15px; border-radius: 12px; cursor: pointer;
+    border: 1.5px solid var(--line); background: #FCFCFA; text-align: left;
+    font-family: inherit;
+    transition: all .15s;
+  }
+  .acct-btn:hover { border-color: var(--gold-border); }
+  .acct-btn.selected { border-color: var(--gold); background: var(--gold-light); }
+  .acct-btn .name { font-size: 13.5px; font-weight: 700; color: var(--ink); }
+  .acct-btn .path { font-size: 11px; color: var(--ink-soft); margin-top: 3px; font-family: var(--mono); }
+
+  .dropzone {
+    border: 2px dashed var(--gold-border);
+    border-radius: 14px;
+    padding: 38px 20px; text-align: center; cursor: pointer;
+    background: linear-gradient(180deg, #FCFCFA 0%, var(--gold-light) 100%);
+    transition: all .18s;
+  }
+  .dropzone:hover, .dropzone.drag {
+    background: var(--gold-light);
+    border-color: var(--gold);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 20px rgba(184,147,90,.15);
+  }
+  .dropzone .big { font-size: 15px; font-weight: 700; color: var(--ink); }
+  .dropzone .small { font-size: 12.5px; color: var(--ink-soft); margin-top: 5px; }
+
+  .queue { margin-top: 16px; }
+  .qitem {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 15px; border: 1px solid var(--line); border-radius: 12px;
+    background: #fff; margin-bottom: 8px;
+    transition: border-color .15s;
+  }
+  .qitem:hover { border-color: var(--gold-border); }
+  .qitem .qicon { font-size: 18px; flex-shrink: 0; width: 22px; text-align: center; }
+  .qitem .qmeta { flex: 1; min-width: 0; }
+  .qitem .qname { font-size: 13.5px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qitem .qstatus { font-size: 11.5px; color: var(--ink-soft); margin-top: 2px; }
+  .qitem .qstatus.ok { color: var(--green); font-weight: 500; }
+  .qitem .qstatus.err { color: var(--red); }
+  .qitem .qstatus code { font-family: var(--mono); font-size: 11px; background: var(--gold-light); padding: 2px 6px; border-radius: 6px; color: var(--gold-deep); }
+  .qitem .qremove { border: none; background: none; color: var(--ink-muted); cursor: pointer; font-size: 17px; padding: 4px 8px; border-radius: 8px; transition: all .12s; }
+  .qitem .qremove:hover { color: var(--red); background: var(--red-light); }
+
+  .btn {
+    border: none; border-radius: 11px; padding: 12px 22px;
+    font-size: 14px; font-weight: 700; cursor: pointer; font-family: inherit;
+    transition: all .15s;
+  }
+  .btn:active { transform: scale(.98); }
+  .btn-primary {
+    background: var(--char);
+    color: #fff;
+    box-shadow: 0 2px 10px rgba(17,20,18,.25);
+  }
+  .btn-primary:hover { background: var(--char-hover); box-shadow: 0 4px 16px rgba(17,20,18,.32); transform: translateY(-1px); }
+  .btn-primary:disabled { background: #C9CCC9; box-shadow: none; color: #fff; cursor: not-allowed; transform: none; }
+  .actions { display: flex; gap: 12px; align-items: center; margin-top: 20px; }
+  .actions .count { font-size: 12.5px; color: var(--ink-muted); font-weight: 500; }
+
+  .log {
+    margin-top: 18px; background: #0C0E0D; border-radius: 14px; padding: 16px 18px;
+    font-family: var(--mono); font-size: 12px;
+    color: #D6C6A8; max-height: 280px; overflow-y: auto; display: none;
+  }
+  .log .line { padding: 2px 0; white-space: pre-wrap; }
+  .log .line.ok { color: #C9A468; }
+  .log .line.err { color: #E58877; }
+  .log .line.dim { color: #64706A; }
+
+  .stub { text-align: center; padding: 60px 20px; color: var(--ink-soft); }
+  .stub .icon { font-size: 40px; }
+  .stub h2 { color: var(--ink); margin: 14px 0 6px; }
+
+  .fee-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .fee-tbl th { background: #FCFCFA; padding: 9px 13px; text-align: left; font-size: 10.5px; font-weight: 700; color: var(--ink-soft); text-transform: uppercase; letter-spacing: .06em; border-bottom: 1.5px solid var(--line); }
+  .fee-tbl th.num { text-align: right; }
+  .fee-tbl td { padding: 9px 13px; border-bottom: 1px solid #F2F2EE; vertical-align: middle; }
+  .fee-tbl td.num { text-align: right; font-family: var(--mono); }
+  .fee-tbl tr:last-child td { border-bottom: none; }
+  .fee-tbl tr.total td { font-weight: 700; border-top: 1.5px solid var(--line); background: #FCFCFA; }
+  .fee-sec-tag { font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 100px; background: var(--gold-light); color: var(--gold-deep); border: 1px solid var(--gold-border); }
+  .fee-diff { font-size: 11.5px; font-weight: 700; }
+  .fee-diff.match { color: var(--green); }
+  .fee-diff.mismatch { color: var(--red); background: var(--red-light); padding: 3px 8px; border-radius: 100px; }
+  .fee-badge { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; padding: 8px 16px; border-radius: 100px; }
+  .fee-badge.ok { background: #EDF4EF; color: var(--green); }
+  .fee-badge.warn { background: var(--red-light); color: var(--red); }
+
+  .fee-issue {
+    display: flex; gap: 14px; align-items: flex-start;
+    background: #FDF6F4; border: 1.5px solid #F0CFC5; border-left: 5px solid var(--red);
+    border-radius: 13px; padding: 15px 17px; margin-bottom: 10px;
+  }
+  .fee-issue.info { background: #FFFBEB; border-color: #FDE68A; border-left-color: var(--amber); }
+  .fee-issue .fi-icon { font-size: 20px; flex-shrink: 0; line-height: 1.2; }
+  .fee-issue .fi-title { font-size: 14px; font-weight: 700; color: var(--ink); }
+  .fee-issue .fi-detail { font-size: 12.5px; color: var(--ink-soft); margin-top: 3px; line-height: 1.5; }
+  .fee-issue .fi-amounts { font-family: var(--mono); font-size: 13px; margin-top: 6px; }
+  .fee-issue .fi-amounts .over { color: var(--red); font-weight: 700; }
+  .fee-issue .fi-amounts .under { color: var(--red); font-weight: 700; }
+
+  .fee-allmatch {
+    display: flex; gap: 14px; align-items: center;
+    background: #EDF4EF; border: 1.5px solid #C4DCCB; border-left: 5px solid var(--green);
+    border-radius: 13px; padding: 16px 18px; margin-bottom: 10px;
+    font-size: 14.5px; font-weight: 700; color: var(--green);
+  }
+
+  .fee-collapse-head {
+    display: flex; align-items: center; justify-content: space-between;
+    cursor: pointer; user-select: none; padding: 10px 4px;
+    font-size: 13px; font-weight: 700; color: var(--ink);
+  }
+  .fee-collapse-head:hover { color: var(--gold-deep); }
+  .fee-collapse-head .chev { transition: transform .15s; font-size: 14px; color: var(--ink-soft); }
+  .fee-collapse-head.open .chev { transform: rotate(90deg); }
+  .fee-collapse-body { display: none; }
+  .fee-collapse-body.open { display: block; }
+
+  .ctc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  .ctc-cell { background: #FCFCFA; border: 1px solid var(--line); border-radius: 12px; padding: 13px 15px; }
+  .ctc-cell .ctc-label { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-soft); }
+  .ctc-cell .ctc-val { font-family: var(--mono); font-size: 15px; font-weight: 700; color: var(--ink); margin-top: 4px; }
+  .ctc-cell.hero { background: var(--gold-light); border: 1.5px solid var(--gold); }
+  .ctc-cell.hero .ctc-val { color: var(--gold-deep); font-size: 17px; }
+  .hint {
+    background: var(--gold-light); border: 1px solid var(--gold-border); border-radius: 12px;
+    padding: 12px 15px; font-size: 12.5px; color: var(--gold-deep); margin-top: 14px;
+  }
+  .inc-select {
+    width:100%; padding:11px 14px;
+    border:1.5px solid var(--line); border-radius:11px;
+    font-size:14px; font-family:inherit; color:var(--ink);
+    background:#FCFCFA; cursor:pointer;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .inc-select:focus { outline:none; border-color:var(--gold); background:#fff; box-shadow:0 0 0 4px rgba(184,147,90,.12); }
+  select { appearance:auto; }
+
+  @media (max-width: 640px) {
+    .home-title { font-size: 26px; }
+    .launcher { grid-template-columns: 1fr; }
+    .wrap { padding: 24px 18px 70px; }
+  }
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
+</head>
+<body>
+
+<!-- ══════════ HOME LAUNCHER ══════════ -->
+<div id="home-screen">
+  <div class="home-mark">
+    <div class="home-logo">PSC</div>
+    <h1 class="home-title">PSC Workbench</h1>
+    <div class="home-sub">Pacific Shore Capital · Commercial Properties</div>
+  </div>
+
+  <div class="launcher">
+    <button class="launch-card" onclick="enterTool('stacked')">
+      <div class="launch-num">01</div>
+      <div class="launch-name">Stacked Files</div>
+      <div class="launch-desc">Drop loan documents — AI reads each PDF, applies the Hoffman naming convention, and files it to the correct C2 subfolder in Dropbox.</div>
+    </button>
+    <button class="launch-card" onclick="enterTool('preuw')">
+      <div class="launch-num">02</div>
+      <div class="launch-name">Pre-UW Analyzer</div>
+      <div class="launch-desc">Describe the deal or upload docs — get a full 12-section pre-underwriting analysis with red flags and conditions.</div>
+    </button>
+  </div>
+
+  <div class="home-foot">
+    <span class="server-dot" id="serverDotHome"><span class="dot"></span><span id="serverTxtHome">checking server…</span></span>
+  </div>
+</div>
+
+<!-- ══════════ TOOL VIEW ══════════ -->
+<div id="tool-view">
+  <div class="toolstrip">
+    <button class="back-btn" onclick="goHome()">← Home</button>
+    <span class="toolstrip-title"><span class="gold" id="tool-num">01</span> &nbsp;<span id="tool-name">Stacked Files</span></span>
+    <span class="server-dot" id="serverDot"><span class="dot"></span><span id="serverTxt">checking server…</span></span>
+  </div>
+
+  <!-- legacy tab buttons (hidden) still drive panel switching -->
+  <div class="tabs">
+    <button class="tab active" data-tab="stacked">Stacked Files</button>
+    <button class="tab" data-tab="preuw">Pre-UW Analyzer</button>
+  </div>
+
+<div class="wrap">
+
+  <!-- ============ STACKED FILES ============ -->
+  <div class="panel active" id="panel-stacked">
+    <div class="card">
+      <div class="section-eyebrow">Borrower & Destination</div>
+      <div class="row">
+        <div>
+          <label class="field-label">Borrower (Last, First)</label>
+          <input type="text" id="borrower" placeholder="e.g. Martinez, Oscar" autocomplete="off">
+        </div>
+        <div>
+          <label class="field-label">Loan Purpose</label>
+          <div style="display:flex;gap:8px;">
+            <button id="purposePurchase" data-purpose="Purchase"
+              style="flex:1;padding:10px 12px;border-radius:8px;border:1.5px solid var(--green-border);background:var(--green-light);text-align:left;font-family:inherit;cursor:pointer;">
+              <div style="font-size:13px;font-weight:700;color:var(--green-deep);">Purchase</div>
+              <div id="folderPreviewPurchase" style="font-size:10.5px;color:#5a6d85;font-family:ui-monospace,'SF Mono',Menlo,monospace;margin-top:2px;">Purchase_Submission Folder - 2026</div>
+            </button>
+            <button id="purposeRefi" data-purpose="Refinance"
+              style="flex:1;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#fbfcfc;text-align:left;font-family:inherit;cursor:pointer;">
+              <div style="font-size:13px;font-weight:700;color:var(--green-deep);">Refinance</div>
+              <div id="folderPreviewRefi" style="font-size:10.5px;color:#5a6d85;font-family:ui-monospace,'SF Mono',Menlo,monospace;margin-top:2px;">Refinance_Submission Folder - 2026</div>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <label class="field-label" style="margin-top:16px;">Dropbox Account</label>
+      <div style="padding:10px 14px;background:var(--green-light);border:1.5px solid var(--green-border);border-radius:9px;display:flex;align-items:center;gap:10px;">
+        <div style="width:10px;height:10px;border-radius:50%;background:var(--green-border);flex-shrink:0;"></div>
+        <div>
+          <div style="font-size:13.5px;font-weight:700;color:var(--green-deep);">Team — Danielle Golden</div>
+          <div style="font-size:11px;color:#5a6d85;font-family:ui-monospace,'SF Mono',Menlo,monospace;">/Danielle Golden/C2/CLIENTS - LOAN FILES/</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-eyebrow">Stack Files</div>
+      <div class="dropzone" id="drop">
+        <div class="big">Drop PDFs here</div>
+        <div class="small">or click to browse · each file is auto-named (Hoffman) and routed to its C2 subfolder</div>
+      </div>
+      <input type="file" id="fileInput" accept="application/pdf" multiple hidden>
+
+      <div class="queue" id="queue"></div>
+
+      <div class="actions">
+        <button class="btn btn-primary" id="saveBtn" disabled>Label & Save All to Dropbox</button>
+        <span class="count" id="count"></span>
+      </div>
+
+      <div class="log" id="log"></div>
+    </div>
+  </div>
+
+  <!-- ============ PRE-UW ANALYZER ============ -->
+    <div class="panel" id="panel-preuw">
+    <div class="card">
+      <div class="section-eyebrow">Scenario</div>
+      <div><label class="field-label">Describe the scenario</label>
+        <textarea id="pu-notes" rows="4" placeholder="e.g. Martinez, Oscar — VA purchase, $650k price, $585k loan, 720 FICO, primary SFR, active duty DFAS income. Include borrower name, purpose, price/loan, FICO, property type, occupancy, and anything notable." autocomplete="off" style="width:100%;box-sizing:border-box;padding:10px 12px;font-size:13px;line-height:1.5;border:1px solid var(--line,#d8dee9);border-radius:8px;font-family:inherit;resize:vertical;"></textarea>
+        <div style="font-size:11px;color:#8a93a6;margin-top:4px;line-height:1.45;">Free-form. The analyzer reads borrower, purpose, price/loan, FICO, property type, and occupancy from your description. If you already ran the Income Calculator for this borrower, its result is used for the income section.</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="section-eyebrow">Upload Loan Documents (optional)</div>
+      <div class="dropzone" id="pu-drop"><div class="big">Drop loan docs here</div><div class="small">Paystubs · 1003 · Credit report · Bank statements · Tax returns · Notes (.txt) · Images — any combination</div></div>
+      <input type="file" id="pu-fileInput" accept="application/pdf,.txt,.text,text/plain,image/jpeg,image/png,image/gif,image/webp" multiple hidden>
+      <div id="pu-queue" class="queue" style="margin-top:12px;"></div>
+      <div class="actions" style="margin-top:14px;">
+        <button class="btn btn-primary" id="pu-analyzeBtn">Run Pre-UW Analysis</button>
+        <span class="count" id="pu-count"></span>
+        <button id="pu-clearBtn" style="background:none;border:none;color:var(--ink-soft);cursor:pointer;font-size:13px;padding:0 8px;display:none;">Clear docs</button>
+      </div>
+    </div>
+    <div id="pu-result-wrap" style="display:none;">
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+          <div class="section-eyebrow" style="margin-bottom:0;">Pre-UW Analysis</div>
+          <div style="display:flex;gap:8px;">
+            <button id="pu-copyBtn" class="btn" style="background:var(--green-light);color:var(--green-border);border:1px solid var(--green-border);padding:8px 14px;font-size:12.5px;">Copy Full</button>
+            <button id="pu-ariveBtn" class="btn" style="background:var(--green-deep);color:var(--green-border);border:1.5px solid var(--green-border);padding:8px 14px;font-size:12.5px;font-weight:700;">Copy for Arive</button>
+            <button id="pu-pdfBtn" class="btn" onclick="downloadPreuwPdf()" style="background:#1a3a5c;color:#ffffff;border:1.5px solid #2a5a8c;padding:8px 14px;font-size:12.5px;font-weight:700;">📄 Download PDF</button>
+          </div>
+        </div>
+        <div id="pu-result" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:13px;line-height:1.7;color:var(--ink);"></div>
+      </div>
+    </div>
+
+    <div class="log" id="pu-log"></div>
+  </div>
+
+</div>
+</div><!-- /tool-view -->
+
+<script>
+// ══ Launcher navigation ══
+const TOOL_META = {
+  stacked: { num: '01', name: 'Stacked Files' },
+  preuw:   { num: '02', name: 'Pre-UW Analyzer' },
+};
+function enterTool(tabId) {
+  document.getElementById('home-screen').classList.add('hidden');
+  document.getElementById('tool-view').classList.add('visible');
+  document.getElementById('tool-num').textContent  = TOOL_META[tabId].num;
+  document.getElementById('tool-name').textContent = TOOL_META[tabId].name;
+  // trigger legacy tab switching
+  document.querySelectorAll('.tab').forEach(t => {
+    if (t.dataset.tab === tabId) t.click();
+  });
+  window.scrollTo(0, 0);
+}
+function goHome() {
+  document.getElementById('tool-view').classList.remove('visible');
+  document.getElementById('home-screen').classList.remove('hidden');
+  window.scrollTo(0, 0);
+}
+// mirror server status onto the home screen pill
+const _mirrorStatus = setInterval(() => {
+  const src = document.getElementById('serverDot');
+  const dst = document.getElementById('serverDotHome');
+  const srcTxt = document.getElementById('serverTxt');
+  const dstTxt = document.getElementById('serverTxtHome');
+  if (src && dst) { dst.className = src.className.replace('serverDot','') || dst.className; dst.className = 'server-dot ' + (src.classList.contains('online') ? 'online' : src.classList.contains('offline') ? 'offline' : ''); }
+  if (srcTxt && dstTxt) dstTxt.textContent = srcTxt.textContent;
+}, 1500);
+</script>
+<script>
+const SERVER = (location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+  ? 'http://localhost:5833'
+  : '';  // hosted: same origin
+
+// ── Docling pre-processing server (always local port 5834) ──
+const DOCLING_SERVER = 'http://localhost:5834';
+let _doclingAvailable = null; // null=unchecked, true=up, false=down
+
+async function checkDocling() {
+  if (_doclingAvailable !== null) return _doclingAvailable;
+  try {
+    const r = await fetch(DOCLING_SERVER + '/ping', { method: 'GET', signal: AbortSignal.timeout(1500) });
+    const d = await r.json();
+    _doclingAvailable = d.ok && d.docling;
+  } catch (_) {
+    _doclingAvailable = false;
+  }
+  return _doclingAvailable;
+}
+
+// Try to pre-parse a file with Docling. Returns { name, base64, docling: true }
+// on success (base64 of UTF-8 text encoded as base64), or the original doc object
+// unchanged on failure/unavailability. logFn is optional logging callback.
+async function parseWithDocling(file, logFn) {
+  const name = file.name;
+  const nameLower = name.toLowerCase();
+  // Only attempt PDFs and Word docs — images go straight to Claude vision
+  if (!nameLower.endsWith('.pdf') && !nameLower.endsWith('.docx') && !nameLower.endsWith('.doc')) {
+    return null; // signal: use normal handling
+  }
+  const up = await checkDocling();
+  if (!up) return null; // Docling server not running — fall back
+
+  try {
+    // Read file as base64
+    const b64 = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result.split(',')[1]);
+      r.onerror = () => rej(new Error('read failed'));
+      r.readAsDataURL(file);
+    });
+
+    if (logFn) logFn(`  ⚙ Docling parsing ${name}…`, 'dim');
+
+    const resp = await fetch(DOCLING_SERVER + '/parse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: name, base64: b64 }),
+      signal: AbortSignal.timeout(120000), // 2 min max
+    });
+    const data = await resp.json();
+
+    if (!data.ok || !data.text) {
+      if (logFn) logFn(`  ~ Docling: ${data.error || 'empty result'} — using raw PDF`, 'dim');
+      return null;
+    }
+
+    // Encode the extracted markdown text as base64 so it travels the same
+    // pipeline as other docs, but flag it so the server sends it as text
+    const txtB64 = btoa(unescape(encodeURIComponent(data.text)));
+    const parsedName = name.replace(/\.(pdf|docx|doc)$/i, '.txt'); // rename → server treats as text
+    if (logFn) logFn(`  ✓ Docling: ${name} → ${data.chars.toLocaleString()} chars`, 'ok');
+    return { name: parsedName, base64: txtB64, _originalName: name, _docling: true };
+
+  } catch (e) {
+    if (logFn) logFn(`  ~ Docling timeout/error for ${name} — using raw PDF`, 'dim');
+    return null;
+  }
+}
+
+// ---------- tabs ----------
+document.querySelectorAll('.tab').forEach(t => {
+  t.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(x => x.classList.remove('active'));
+    t.classList.add('active');
+    document.getElementById('panel-' + t.dataset.tab).classList.add('active');
+  });
+});
+
+// ---------- account toggle ----------
+let account = 'Team';
+document.querySelectorAll('.acct-btn').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.acct-btn').forEach(x => x.classList.remove('selected'));
+    b.classList.add('selected');
+    account = b.dataset.acct;
+  });
+});
+
+// ---------- purpose toggle ----------
+let loanPurpose = 'Purchase';
+const year = new Date().getFullYear();
+function getSubFolder() {
+  return `${loanPurpose}_Submission Folder - ${year}`;
+}
+function updatePurposeUI() {
+  const pp = document.getElementById('purposePurchase');
+  const pr = document.getElementById('purposeRefi');
+  if (!pp || !pr) return;
+  if (loanPurpose === 'Purchase') {
+    pp.style.border = '1.5px solid var(--green-border)'; pp.style.background = '#fffdf5';
+    pr.style.border = '1px solid var(--line)'; pr.style.background = '#fbfcfc';
+  } else {
+    pr.style.border = '1.5px solid var(--green-border)'; pr.style.background = '#fffdf5';
+    pp.style.border = '1px solid var(--line)'; pp.style.background = '#fbfcfc';
+  }
+}
+document.addEventListener('DOMContentLoaded', function() {
+  const pp = document.getElementById('purposePurchase');
+  const pr = document.getElementById('purposeRefi');
+  if (pp) pp.addEventListener('click', () => { loanPurpose = 'Purchase'; updatePurposeUI(); });
+  if (pr) pr.addEventListener('click', () => { loanPurpose = 'Refinance'; updatePurposeUI(); });
+  // set year in previews
+  const y = new Date().getFullYear();
+  if (document.getElementById('folderPreviewPurchase')) document.getElementById('folderPreviewPurchase').textContent = `Purchase_Submission Folder - ${y}`;
+  if (document.getElementById('folderPreviewRefi')) document.getElementById('folderPreviewRefi').textContent = `Refinance_Submission Folder - ${y}`;
+});
+
+// ---------- server ping ----------
+async function pingServer() {
+  const dot = document.getElementById('serverDot');
+  const txt = document.getElementById('serverTxt');
+  try {
+    const r = await fetch(SERVER + '/ping', { method: 'GET' });
+    if (r.ok) { dot.className = 'server-dot online'; txt.textContent = 'server online'; return; }
+    throw new Error();
+  } catch {
+    dot.className = 'server-dot offline'; txt.textContent = 'server offline — run start_workbench.bat';
+  }
+}
+pingServer();
+setInterval(pingServer, 15000);
+
+// ---------- file queue ----------
+let files = []; // { id, file, status, name, subfolder, error }
+let uid = 0;
+
+const drop = document.getElementById('drop');
+const fileInput = document.getElementById('fileInput');
+const queueEl = document.getElementById('queue');
+const saveBtn = document.getElementById('saveBtn');
+const countEl = document.getElementById('count');
+const logEl = document.getElementById('log');
+
+drop.addEventListener('click', () => fileInput.click());
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('drag'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
+drop.addEventListener('drop', e => {
+  e.preventDefault(); drop.classList.remove('drag');
+  addFiles(e.dataTransfer.files);
+});
+fileInput.addEventListener('change', e => { addFiles(e.target.files); fileInput.value = ''; });
+
+function addFiles(list) {
+  for (const f of list) {
+    if (f.type !== 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf')) continue;
+    files.push({ id: ++uid, file: f, status: 'queued' });
+  }
+  render();
+}
+
+function removeFile(id) { files = files.filter(f => f.id !== id); render(); }
+
+function render() {
+  queueEl.innerHTML = '';
+  files.forEach(f => {
+    const div = document.createElement('div');
+    div.className = 'qitem';
+    let icon = '📄', statusClass = '', statusHtml = (f.file.size/1024/1024).toFixed(2) + ' MB · queued';
+    if (f.status === 'working') { icon = '⏳'; statusHtml = 'labeling & saving…'; }
+    else if (f.status === 'done') { icon = '✅'; statusClass = 'ok'; statusHtml = `<code>${f.name}</code> → ${f.subfolder}`; }
+    else if (f.status === 'error') { icon = '❌'; statusClass = 'err'; statusHtml = f.error || 'failed'; }
+    div.innerHTML = `
+      <div class="qicon">${icon}</div>
+      <div class="qmeta">
+        <div class="qname">${f.file.name}</div>
+        <div class="qstatus ${statusClass}">${statusHtml}</div>
+      </div>
+      ${f.status === 'queued' ? `<button class="qremove" title="remove">×</button>` : ''}`;
+    if (f.status === 'queued') div.querySelector('.qremove').addEventListener('click', () => removeFile(f.id));
+    queueEl.appendChild(div);
+  });
+  const queued = files.filter(f => f.status === 'queued' || f.status === 'error').length;
+  saveBtn.disabled = files.length === 0;
+  countEl.textContent = files.length ? `${files.length} file${files.length>1?'s':''} stacked` : '';
+}
+
+// ---------- helpers ----------
+function fileToBase64(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result.split(',')[1]);
+    r.onerror = () => rej(new Error('read failed'));
+    r.readAsDataURL(file);
+  });
+}
+function logLine(text, cls = '') {
+  logEl.style.display = 'block';
+  const d = document.createElement('div');
+  d.className = 'line ' + cls; d.textContent = text;
+  logEl.appendChild(d); logEl.scrollTop = logEl.scrollHeight;
+}
+
+// ---------- save all ----------
+saveBtn.addEventListener('click', async () => {
+  const borrower = document.getElementById('borrower').value.trim();
+  const subFolder = getSubFolder();
+  if (!borrower) { alert('Enter the borrower name (Last, First) first.'); return; }
+
+  const toSave = files.filter(f => f.status === 'queued' || f.status === 'error');
+  if (!toSave.length) { alert('Nothing queued to save.'); return; }
+
+  saveBtn.disabled = true;
+  logEl.innerHTML = ''; logEl.style.display = 'block';
+  logLine(`Borrower: ${borrower}  ·  Account: ${account.toUpperCase()}  ·  ${subFolder}`, 'dim');
+
+  // Auto-create all 12 standard C2 subfolders before saving
+  try {
+    const fr = await fetch(SERVER + '/create-folders', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json',},
+      body: JSON.stringify({ borrower, account, loan_type: loanPurpose })
+    });
+    const fd = await fr.json();
+    logLine(`✓ ${(fd.created||[]).length} folder(s) ready`, 'dim');
+  } catch(e) {
+    logLine(`⚠ Folder creation skipped: ${e.message}`, 'dim');
+  }
+
+  logLine(`Saving ${toSave.length} file(s)…`, 'dim');
+
+  let ok = 0, fail = 0;
+  for (const f of toSave) {
+    f.status = 'working'; render();
+    try {
+      const b64 = await fileToBase64(f.file);
+      const r = await fetch(SERVER + '/label-and-save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          borrower, account, sub_folder: subFolder,
+          filename: f.file.name, base64: b64
+        })
+      });
+      const data = await r.json();
+      if (!r.ok || data.error) throw new Error(data.error || ('HTTP ' + r.status));
+      // tolerant field reading — match whatever uw_server.py returns
+      f.name = data.hoffman_name || data.filename || data.name || '(named)';
+      f.subfolder = data.subfolder || data.folder || data.dropbox_subfolder || '(routed)';
+      f.status = 'done'; ok++;
+      logLine(`✓ ${f.file.name}\n    → ${f.name}  [${f.subfolder}]`, 'ok');
+    } catch (err) {
+      f.status = 'error'; f.error = err.message; fail++;
+      logLine(`✗ ${f.file.name} — ${err.message}`, 'err');
+    }
+    render();
+  }
+  logLine(`Done. ${ok} saved${fail ? `, ${fail} failed` : ''}.`, fail ? 'err' : 'ok');
+  saveBtn.disabled = files.filter(f => f.status === 'queued' || f.status === 'error').length === 0;
+});
+
+// ═══════════════════════════════════════════════
+//  INCOME CALCULATOR
+// ═══════════════════════════════════════════════
+
+// ═══════════════════════════════════════════════
+//  PRE-UW ANALYZER
+// ═══════════════════════════════════════════════
+(function() {
+  const drop=document.getElementById('pu-drop'),fileInput=document.getElementById('pu-fileInput'),
+    queueEl=document.getElementById('pu-queue'),analyzeBtn=document.getElementById('pu-analyzeBtn'),
+    clearBtn=document.getElementById('pu-clearBtn'),countEl=document.getElementById('pu-count'),
+    logEl=document.getElementById('pu-log'),resultWrap=document.getElementById('pu-result-wrap'),
+    resultEl=document.getElementById('pu-result'),copyBtn=document.getElementById('pu-copyBtn');
+
+  let puFiles=[],puUid=0;
+  drop.addEventListener('click',()=>fileInput.click());
+  drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('drag');});
+  drop.addEventListener('dragleave',()=>drop.classList.remove('drag'));
+  drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('drag');addPuFiles(e.dataTransfer.files);});
+  fileInput.addEventListener('change',e=>{addPuFiles(e.target.files);fileInput.value='';});
+
+  function addPuFiles(list){for(const f of list){const n=f.name.toLowerCase();const ok=n.endsWith('.pdf')||n.endsWith('.txt')||n.endsWith('.text')||f.type.startsWith('image/');if(!ok)continue;puFiles.push({id:++puUid,file:f});}renderQueue();}
+  function removeFile(id){puFiles=puFiles.filter(f=>f.id!==id);renderQueue();}
+  function renderQueue(){
+    queueEl.innerHTML='';
+    puFiles.forEach(f=>{const d=document.createElement('div');d.className='qitem';
+      d.innerHTML=`<div class="qicon">📄</div><div class="qmeta"><div class="qname">${f.file.name}</div><div class="qstatus">${(f.file.size/1024/1024).toFixed(2)} MB</div></div><button class="qremove">×</button>`;
+      d.querySelector('.qremove').addEventListener('click',()=>removeFile(f.id));queueEl.appendChild(d);});
+    clearBtn.style.display=puFiles.length?'inline':'none';
+    countEl.textContent=puFiles.length?`${puFiles.length} doc${puFiles.length>1?'s':''} uploaded`:'';
+  }
+  clearBtn.addEventListener('click',()=>{puFiles=[];renderQueue();resultWrap.style.display='none';logEl.innerHTML='';logEl.style.display='none';});
+
+  window.puCalcLTV=function(){const pe=document.getElementById('pu-price');const le=document.getElementById('pu-loanamt');const de=document.getElementById('pu-downpct');if(!pe||!le||!de)return;const price=parseFloat(pe.value.replace(/,/g,''));const loan=parseFloat(le.value.replace(/,/g,''));if(price&&loan)de.value=((price-loan)/price*100).toFixed(1);};
+  window.puCalcFromDown=function(){const pe=document.getElementById('pu-price');const de=document.getElementById('pu-downpct');const le=document.getElementById('pu-loanamt');if(!pe||!de||!le)return;const price=parseFloat(pe.value.replace(/,/g,''));const pct=parseFloat(de.value);if(price&&pct)le.value=Math.round(price*(1-pct/100));};
+
+  function puLog(t,c=''){logEl.style.display='block';const d=document.createElement('div');d.className='line '+c;d.textContent=t;logEl.appendChild(d);logEl.scrollTop=logEl.scrollHeight;}
+  function fileToBase64(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.onerror=()=>rej(new Error('read failed'));r.readAsDataURL(file);});}
+
+  analyzeBtn.addEventListener('click',async()=>{
+    const notes=(document.getElementById('pu-notes').value||'').trim();
+    if(!notes){alert('Enter a scenario description first.');return;}
+    // Parse borrower name from free-form notes (e.g. "Martinez, Oscar - VA purchase...")
+    const borrowerMatch = notes.match(/^([A-Za-z]+(?:,\s*[A-Za-z]+)*)/);
+    const borrower = borrowerMatch ? borrowerMatch[1].trim() : 'Borrower';
+    const purpose='', price='', loanamt='', downpct='', fico='', proptype='', occupancy='';
+    analyzeBtn.disabled=true;logEl.innerHTML='';logEl.style.display='block';resultWrap.style.display='none';
+    puLog(`Analyzing ${borrower} — ${purpose} ${proptype} ${occupancy}…`,'dim');
+    const docs=[];
+    for(const f of puFiles){
+      try{
+        const doclingResult = await parseWithDocling(f.file, puLog);
+        if(doclingResult){
+          docs.push(doclingResult);
+        } else {
+          const b64=await fileToBase64(f.file);
+          docs.push({name:f.file.name,base64:b64});
+          puLog(`  ✓ ${f.file.name}`,'ok');
+        }
+      }catch(e){puLog(`  ✗ ${f.file.name}`,'err');}
+    }
+    puLog('Running Pre-UW analysis…','dim');
+    try{
+      let incCalcResult='';
+      const incEl=document.getElementById('inc-result');
+      if(incEl&&incEl.textContent&&incEl.textContent.trim()){incCalcResult=incEl.textContent.trim();puLog('  ✓ Using income from the Income Calculator tab','ok');}
+
+      let rawMd='';
+      resultEl.dataset.rawMd='';
+      resultEl.innerHTML='';
+      resultWrap.style.display='block';
+
+      const resp=await fetch(SERVER+'/pre-uw',{method:'POST',
+        headers:{'Content-Type':'application/json',},
+        body:JSON.stringify({borrower,purpose,price,loan_amount:loanamt,down_pct:downpct,fico,prop_type:proptype,occupancy,notes,documents:docs,income_calc_result:incCalcResult})});
+      if(!resp.ok){const e=await resp.json().catch(()=>({}));throw new Error(e.error||'HTTP '+resp.status);}
+
+      const reader=resp.body.getReader();
+      const decoder=new TextDecoder();
+      let buf='';
+      let renderTimer=null;
+
+      function cleanMd(md){
+        // Strip machine-readable JSON block if Claude echoes it back
+        md = md.replace(/\s*<<<INCOME_JSON>>>[\s\S]*?<<<END_INCOME_JSON>>>\s*/g,'\n').trim();
+        // Collapse blank lines between pipe table rows so marked.js renders them as tables
+        md = md.replace(/(\|[^\n]+\|)\n\n(\|)/g,'$1\n$2');
+        md = md.replace(/(\|[^\n]+\|)\n\n(\|)/g,'$1\n$2');
+        return md;
+      }
+      function scheduleRender(){
+        if(renderTimer)clearTimeout(renderTimer);
+        renderTimer=setTimeout(()=>{
+          const clean=cleanMd(rawMd);
+          resultEl.innerHTML=marked.parse(clean);
+          resultEl.dataset.rawMd=clean;
+        },80);
+      }
+
+      while(true){
+        const{done,value}=await reader.read();
+        if(done)break;
+        buf+=decoder.decode(value,{stream:true});
+        const lines=buf.split('\n');buf=lines.pop();
+        for(const line of lines){
+          if(!line.startsWith('data: '))continue;
+          const ds=line.slice(6).trim();if(!ds)continue;
+          try{
+            const evt=JSON.parse(ds);
+            if(evt.chunk){rawMd+=evt.chunk;scheduleRender();}
+            else if(evt.done){
+              if(renderTimer)clearTimeout(renderTimer);
+              const clean=cleanMd(rawMd);
+              resultEl.innerHTML=marked.parse(clean);
+              resultEl.dataset.rawMd=clean;
+              puLog('Done.','ok');
+            }else if(evt.error){throw new Error(evt.error);}
+          }catch(pe){/*skip*/}
+        }
+      }
+    }catch(e){puLog('✗ '+e.message,'err');}
+    analyzeBtn.disabled=false;
+  });
+  copyBtn.addEventListener('click',()=>{
+    navigator.clipboard.writeText(resultEl.dataset.rawMd || resultEl.textContent);
+    copyBtn.textContent='Copied!';
+    setTimeout(()=>{copyBtn.textContent='Copy Full';},1800);
+  });
+
+  // Copy for Arive — summarize via server then copy
+  const ariveBtn = document.getElementById('pu-ariveBtn');
+  ariveBtn.addEventListener('click', async () => {
+    if (!resultEl.dataset.rawMd && !resultEl.textContent) return;
+    ariveBtn.disabled = true;
+    ariveBtn.textContent = 'Summarizing…';
+    try {
+      const r = await fetch(SERVER + '/summarize-for-arive', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ full_analysis: resultEl.dataset.rawMd || resultEl.textContent })
+      });
+      const data = await r.json();
+      if (!r.ok || data.error) throw new Error(data.error || 'HTTP ' + r.status);
+      await navigator.clipboard.writeText(data.summary);
+      ariveBtn.textContent = '✓ Copied for Arive!';
+      setTimeout(()=>{ ariveBtn.textContent='Copy for Arive'; ariveBtn.disabled=false; }, 2500);
+    } catch(e) {
+      ariveBtn.textContent = '✗ Error';
+      setTimeout(()=>{ ariveBtn.textContent='Copy for Arive'; ariveBtn.disabled=false; }, 2000);
+    }
+  });
+
+  // ── PDF Download ──────────────────────────────────────────
+  async function downloadPreuwPdf() {
+    const rawText = (resultEl.dataset.rawMd || resultEl.innerText || resultEl.textContent || '').trim();
+    if (!rawText) { alert('No Pre-UW analysis to download. Run the analysis first.'); return; }
+
+    // Extract borrower name from first ## heading
+    let borrower = 'Borrower';
+    const m = rawText.match(/^##\s+(.+)/m);
+    if (m) borrower = m[1].split(/[|—\-]/)[0].trim();
+
+    const btn = document.getElementById('pu-pdfBtn');
+    const orig = btn.textContent;
+    btn.textContent = '⏳ Building PDF…'; btn.disabled = true;
+    try {
+      const r = await fetch(SERVER + '/generate-preuw-pdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: rawText, borrower })
+      });
+      if (!r.ok) { const e = await r.json().catch(()=>({})); throw new Error(e.error || 'HTTP ' + r.status); }
+      const blob = await r.blob();
+      const url  = URL.createObjectURL(blob);
+      const a    = document.createElement('a');
+      a.href     = url;
+      a.download = borrower.replace(/[^\w\s\-]/g,'').replace(/\s+/g,'_') + '_PreUW_Analysis.pdf';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch(e) {
+      alert('PDF generation failed: ' + e.message);
+    } finally {
+      btn.textContent = orig; btn.disabled = false;
+    }
+  }
+  window.downloadPreuwPdf = downloadPreuwPdf;
+})();
+
+
+
+// ═══════════════════════════════════════════════
+//  NEEDS LIST TAB (standalone)
+// ═══════════════════════════════════════════════
+
+// ═══════════════════════════════════════════════
+//  ESCROW EMAIL
+// ═══════════════════════════════════════════════
+
+// ═══════════════════════════════════════════════
+//  LIVE FILE SUB
+// ═══════════════════════════════════════════════
+
+// ── Auth layer ──────────────────────────────────────────────
+
+
+</script>
+</body>
+</html>
