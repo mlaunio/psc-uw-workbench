@@ -71,7 +71,7 @@ def load_config():
                 "MICROSOFT_TENANT_ID", "MICROSOFT_REFRESH_TOKEN"]:
         val = os.environ.get(key)
         if val:
-            cfg[key] = val
+            cfg[key] = val.strip()
     return cfg
 
 CFG               = load_config()
