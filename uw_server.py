@@ -65,6 +65,7 @@ def load_config():
     # Environment variables override config.txt (Render/cloud deployment)
     for key in ["ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_MODEL_INCOME",
                 "DROPBOX_TOKEN_TEAM", "DROPBOX_TOKEN_UWM", "DROPBOX_TOKEN",
+                "DROPBOX_APP_KEY", "DROPBOX_APP_SECRET", "DROPBOX_REFRESH_TOKEN",
                 "SITE_PASSWORD", "PORT",
                 "MICROSOFT_CLIENT_ID", "MICROSOFT_CLIENT_SECRET",
                 "MICROSOFT_TENANT_ID", "MICROSOFT_REFRESH_TOKEN"]:
@@ -82,7 +83,9 @@ PORT              = int(CFG.get("PORT", os.environ.get("PORT", "5833")))
 
 DROPBOX_BASE = {
     "uwm":  "/Mark Luanio/C2/CLIENTS - LOAN FILES",
-    "team": "/Danielle Golden/C2/CLIENTS - LOAN FILES",
+    # PSC's own Dropbox — Stacked Files saves under each borrower's
+    # existing client folder in the shared PSC Team Folder.
+    "team": "/PSC Team Folder/Pacific Shore Capital/Clients",
 }
 
 MKB_PERFECT_FILES_PATH = "/Mark Luanio/Mortgage Knowledge Base/Perfect_Files"
@@ -410,7 +413,51 @@ def get_mkb_guidelines() -> str:
     return _MKB_GUIDELINES_CACHE["text"]
 
 
+DROPBOX_APP_KEY       = CFG.get("DROPBOX_APP_KEY", "")
+DROPBOX_APP_SECRET    = CFG.get("DROPBOX_APP_SECRET", "")
+DROPBOX_REFRESH_TOKEN = CFG.get("DROPBOX_REFRESH_TOKEN", "")
+
+# In-memory cache for the short-lived access token minted from the
+# long-lived refresh token. Avoids hitting Dropbox's OAuth endpoint
+# on every request; a normal access token is good for ~4 hours.
+_DBX_TOKEN_CACHE = {"token": "", "expires_at": 0.0}
+
+def _dropbox_refresh_access_token():
+    """Exchange DROPBOX_REFRESH_TOKEN for a fresh short-lived access token.
+    Returns '' if refresh isn't configured or the exchange fails —
+    caller falls back to a static DROPBOX_TOKEN* value in that case."""
+    import time
+    now = time.time()
+    if _DBX_TOKEN_CACHE["token"] and now < _DBX_TOKEN_CACHE["expires_at"] - 60:
+        return _DBX_TOKEN_CACHE["token"]
+    if not (DROPBOX_APP_KEY and DROPBOX_APP_SECRET and DROPBOX_REFRESH_TOKEN):
+        return ""
+    try:
+        r = requests.post(
+            "https://api.dropboxapi.com/oauth2/token",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": DROPBOX_REFRESH_TOKEN,
+                "client_id": DROPBOX_APP_KEY,
+                "client_secret": DROPBOX_APP_SECRET,
+            },
+            timeout=15,
+        )
+        r.raise_for_status()
+        data = r.json()
+        _DBX_TOKEN_CACHE["token"] = data["access_token"]
+        _DBX_TOKEN_CACHE["expires_at"] = now + float(data.get("expires_in", 14400))
+        return _DBX_TOKEN_CACHE["token"]
+    except Exception as e:
+        print(f"  ~ Dropbox token refresh failed: {e}")
+        return ""
+
 def dropbox_token(account):
+    # Preferred path: long-lived refresh token → always-fresh access token.
+    refreshed = _dropbox_refresh_access_token()
+    if refreshed:
+        return refreshed
+    # Fallback: a manually pasted static token (expires ~4h after issue).
     if account == "team":
         return CFG.get("DROPBOX_TOKEN_TEAM") or CFG.get("DROPBOX_TOKEN") or ""
     return CFG.get("DROPBOX_TOKEN_UWM") or CFG.get("DROPBOX_TOKEN") or ""
@@ -705,19 +752,19 @@ def auth():
         return jsonify({"error": "Incorrect password"}), 401
     return jsonify({"token": _make_hmac(pw), "auth_required": True})
 
-   @app.route("/ping", methods=["GET"])
-   def ping():
-       return jsonify({
-           "ok": True,
-           "model": ANTHROPIC_MODEL,
-           "anthropic":     bool(ANTHROPIC_API_KEY and not ANTHROPIC_API_KEY.startswith("YOUR_")),
-           "dropbox_uwm":   bool(dropbox_token("uwm")),
-           "dropbox_team":  bool(dropbox_token("team")),
-           "auth_required": bool(CFG.get("SITE_PASSWORD", "").strip()),
-           "has_app_key":       bool(DROPBOX_APP_KEY),
-           "has_app_secret":    bool(DROPBOX_APP_SECRET),
-           "has_refresh_token": bool(DROPBOX_REFRESH_TOKEN),
-       })
+@app.route("/ping", methods=["GET"])
+def ping():
+    return jsonify({
+        "ok": True,
+        "model": ANTHROPIC_MODEL,
+        "anthropic":     bool(ANTHROPIC_API_KEY and not ANTHROPIC_API_KEY.startswith("YOUR_")),
+        "dropbox_uwm":   bool(dropbox_token("uwm")),
+        "dropbox_team":  bool(dropbox_token("team")),
+        "auth_required": bool(CFG.get("SITE_PASSWORD", "").strip()),
+        "has_app_key":       bool(DROPBOX_APP_KEY),
+        "has_app_secret":    bool(DROPBOX_APP_SECRET),
+        "has_refresh_token": bool(DROPBOX_REFRESH_TOKEN),
+    })
 
 # ── KB Chat Proxy ────────────────────────────────────────────
 # Proxies chat requests from the Simpson Team KB (static HTML,
