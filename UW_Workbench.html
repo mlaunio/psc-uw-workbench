@@ -477,8 +477,8 @@
       <div style="padding:10px 14px;background:var(--green-light);border:1.5px solid var(--green-border);border-radius:9px;display:flex;align-items:center;gap:10px;">
         <div style="width:10px;height:10px;border-radius:50%;background:var(--green-border);flex-shrink:0;"></div>
         <div>
-          <div style="font-size:13.5px;font-weight:700;color:var(--green-deep);">Team — Danielle Golden</div>
-          <div style="font-size:11px;color:#5a6d85;font-family:ui-monospace,'SF Mono',Menlo,monospace;">/Danielle Golden/C2/CLIENTS - LOAN FILES/</div>
+          <div style="font-size:13.5px;font-weight:700;color:var(--green-deep);">Pacific Shore Capital — Clients</div>
+          <div style="font-size:11px;color:#5a6d85;font-family:ui-monospace,'SF Mono',Menlo,monospace;">/PSC Team Folder/Pacific Shore Capital/Clients/</div>
         </div>
       </div>
     </div>
@@ -791,19 +791,6 @@ saveBtn.addEventListener('click', async () => {
   saveBtn.disabled = true;
   logEl.innerHTML = ''; logEl.style.display = 'block';
   logLine(`Borrower: ${borrower}  ·  Account: ${account.toUpperCase()}  ·  ${subFolder}`, 'dim');
-
-  // Auto-create all 12 standard C2 subfolders before saving
-  try {
-    const fr = await fetch(SERVER + '/create-folders', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json',},
-      body: JSON.stringify({ borrower, account, loan_type: loanPurpose })
-    });
-    const fd = await fr.json();
-    logLine(`✓ ${(fd.created||[]).length} folder(s) ready`, 'dim');
-  } catch(e) {
-    logLine(`⚠ Folder creation skipped: ${e.message}`, 'dim');
-  }
 
   logLine(`Saving ${toSave.length} file(s)…`, 'dim');
 
