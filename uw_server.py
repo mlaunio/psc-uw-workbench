@@ -465,15 +465,16 @@ def dropbox_token(account):
     return CFG.get("DROPBOX_TOKEN_UWM") or CFG.get("DROPBOX_TOKEN") or ""
 
 
-# 15 standard C2 subfolders (pre-created under submission folder)
-C2_SUBFOLDERS = [
-    "Appraisal", "Assets", "C2 PAYOUT", "Credit Report", "Disclosures",
-    "Escrow-Title", "Income", "Loan Approval", "Loan Reports",
-    "PTD", "PTF", "Purchase Docs", "REO Documentation",
-    "Submittal Folder", "ULTIMATE SUBMISSION",
+# Stacked Files now mirrors PSC's real Dropbox client-folder convention:
+#   Clients/<Borrower>/<Property Address>/<Category>/<file>
+#   Clients/<Borrower>/+ Financials/<file>              (borrower-level docs)
+# instead of the old C2/Hoffman lender-submission-package layout.
+PROPERTY_SUBFOLDERS = [
+    "Lender Forms", "Property Info", "Escrow, Title, Insurance",
+    "Due Diligence", "Lines of Credit",
 ]
-DEFAULT_SUBFOLDER = "Submittal Folder"
-ENTITY_SUBFOLDER  = "Trust & Entity Docs"   # created on demand only
+DEFAULT_PROPERTY_SUBFOLDER = "Property Info"
+FINANCIALS_FOLDER = "+ Financials"   # borrower-level docs not tied to one property
 
 # ── PDF: slice + rotation fix ────────────────────────────────
 def normalize_pdf_for_analysis(pdf_bytes, max_pages=3):
@@ -494,153 +495,94 @@ def normalize_pdf_for_analysis(pdf_bytes, max_pages=3):
         return base64.b64encode(pdf_bytes).decode("ascii")
 
 # ── Claude system prompt ─────────────────────────────────────
-LABEL_SYSTEM = f"""You are a senior C2 Financial loan processor applying the Simpson Team's Hoffman document naming conventions and routing each document to the correct C2 subfolder.
+LABEL_SYSTEM = f"""You are a senior loan processor for Pacific Shore Capital (PSC), filing documents into the firm's real Dropbox client-folder structure.
+
+PSC organizes every client's Dropbox folder like this:
+  <Borrower>/<Property Address>/<Category>/<file>        — for documents tied to one specific property/deal
+  <Borrower>/+ Financials/<file>                          — for borrower-level documents not tied to any one property
+
+ALLOWED categories (choose exactly one, only when the document is tied to a specific property): {", ".join(PROPERTY_SUBFOLDERS)}
 
 Return ONLY a JSON object, no prose, no markdown fences:
-{{"doc_type": "...", "hoffman_name": "...", "subfolder": "..."}}
+{{"doc_type": "...", "file_name": "...", "property_address": "...", "category": "..."}}
 
-ALLOWED subfolders (choose exactly one): {", ".join(C2_SUBFOLDERS)}
+FIELD RULES:
 
-═══ HOFFMAN NAMING CONVENTIONS (.pdf required) ═══
+doc_type — a short human label for the kind of document, e.g. "Mortgage Statement", "1040 Tax Return", "Financing Quote", "Title Profile", "Homeowners Insurance", "Driver License", "Paystub", "Credit Report", "Personal Financial Statement".
 
-ASSETS:
-  ASSET - [Bank] #[Last4] - [MM-DD-YY] - $[Balance].pdf
+file_name — a clean, human-readable filename ending in .pdf, in the same style PSC actually uses. Include the doc type and enough identifying detail (property street address, lender/insurer name, date or year) to tell files apart at a glance. Do NOT use city/state/zip in addresses — street only. Examples of the house style:
+  Mortgage Statement - 930 B St - 08-17-26.pdf
+  Financing Quote - 5253 El Cajon Blvd - 06-11-26.pdf
+  REO MTG SPS #5265 - 518 Carvalos Dr - 01-13-26.pdf
+  Title Profile - 1121-1135 Sweetwater Ln.pdf
+  1040 Tax Return - 2024.pdf
+  Personal Financial Statement.pdf
+  Driver License.pdf
 
-CREDIT REPORT:
-  Credit Report - [Borrower Name] - [Source].pdf
-  CREDIT Report Invoice $[Amount].pdf
+property_address — the street address (street only, no city/state/zip) of the SUBJECT property this document is about, if the document is clearly about one specific property PSC is financing or tracking (mortgage statements, title profiles, tax bills, leases, financing quotes, appraisals, HOI policies, lender forms, escrow/title/insurance docs, due-diligence reports, line-of-credit statements tied to a property). If the document is a borrower-level document not about any single property (paystub, W-2, 1099, 1040/tax return, K-1, credit report, driver license, passport, personal financial statement, resume/background, entity/trust formation docs, bank/brokerage statements not securing a specific property), return an EMPTY STRING "" for property_address — these belong in "+ Financials", not under any property.
 
-REO DOCUMENTATION (docs on OTHER properties borrower owns):
-  REO - HOI [Insurer] - [Street Address only, no city/state/zip].pdf
-    Example: REO - HOI Bamboo - 3524 43rd St.pdf
-  REO - MTG STMNT - [Lender] #[last 4 digits of loan number] [Street Name only] - [MM/DD].pdf
-    Example: REO - MTG STMNT - Chase #4821 43rd St - 08/16.pdf
-  REO - Title profile [Street Address].pdf
-  REO - Property Profile - [Street Address].pdf
-  REO - Tax bill [Street Address].pdf
-  REO - Lease Agreement - [Street Address].pdf
-  (All address fields: street only — omit city, state, zip)
+category — one of the ALLOWED categories above, chosen ONLY when property_address is non-empty. Use "" when property_address is empty (borrower-level doc, no category needed).
+  Lender Forms              — financing quotes, term sheets, underwriting/"sizer" worksheets, loan approval/lender-specific paperwork for that property
+  Property Info             — rent rolls, P&L / income-expense statements, leases, reposition plans, general property financials
+  Escrow, Title, Insurance  — title profiles, escrow docs, HOI/insurance policies
+  Due Diligence             — appraisals, inspections, surveys, environmental reports
+  Lines of Credit           — HELOC/LOC statements and paperwork tied to that property
 
-DISCLOSURES:
-  1003 - [Borrower Name] - [MM-DD-YY].pdf
-  CD [Version].pdf  |  CD [Version] SIGNED.pdf
-  LE [Version].pdf  |  [Lender] LE.pdf
-  DL - [Borrower Name] - [MM-DD-YY].pdf
-  INITIAL DISCLOSURES.pdf  |  INITIAL DISC SIGNED.pdf
-  Estimated Loan Quote [MM_DD_YY].pdf
-  Lock-Confirmation.pdf
-  Pre-approval [Borrower Name] [Lender] [Date].pdf
-  [Descriptive name].pdf  (generic disclosures)
+If you cannot confidently identify a specific street address for the document, leave property_address empty rather than guessing — it is better to file into + Financials than to create a wrong or duplicate property folder."""
 
-ESCROW-TITLE (subject property transaction docs):
-  ESCROW-TITLE - [Doc Type] - [Identifier].pdf
+# ── Routing safety net (keyword override on top of the AI) ──
+def classify_document(doc_type, file_name, ai_property_address, ai_category):
+    """Returns (property_address, category). Empty property_address means the
+    document belongs in the borrower-level '+ Financials' folder."""
+    blob = f"{doc_type} {file_name}".lower()
 
-INCOME — every income doc MUST start with "INCOME - ":
-  INCOME - Paystub - [Employer] - [MM-DD-YY] - [Borrower Name].pdf
-  INCOME - Year-End Paystub - [Employer] - [MM-DD-YY] - [Borrower Name].pdf
-  INCOME - W2 - [Employer] - [Borrower Name] - [Year].pdf
-  INCOME - 1040 Tax Return - [Year].pdf
-  INCOME - 1040 Tax Transcript - [Year].pdf
-  INCOME - EXT [Year] - [Entity or Description].pdf
-  INCOME - K1 - [Entity Name] - [Year].pdf
-  INCOME - 1065 & K1 - [Entity Name] - [Year].pdf
-  INCOME - 1065 - [EIN] - [Entity Name] - [Year].pdf
-  INCOME - 1120 & K1 - [Entity Name] - [Year].pdf
-  INCOME - 1120 - [Entity Name] - [Year].pdf
-  INCOME - Schedule C - [Borrower Name] - [Year].pdf
-  INCOME - 1099 - [Payer] - [Borrower Name] - [Year].pdf
-  INCOME - 1095-C - [Employer] - [Year].pdf
-  INCOME - VOE - [Employer] - [Borrower Name].pdf
-  INCOME - P&L - [Borrower Name] - [Period].pdf
-  W2 Form Pay Rate - [Employer].pdf  (no INCOME prefix, still routes to Income)
-  INCOME - [Doc Type] - [Borrower Name] - [Date].pdf  (generic income)
+    # These document types are ALWAYS borrower-level, regardless of what the
+    # AI guessed for property_address — misfiling them into a property folder
+    # is worse clutter than a slightly-too-eager "+ Financials" placement.
+    borrower_level_kw = [
+        "paystub", "pay stub", "payroll", "w-2", "w2 ", "1099", "1040",
+        "tax return", "tax transcript", "k-1", "k1 ", "schedule c", "voe",
+        "wvoe", "p&l - ", "profit and loss", "1065", "1120", "1095",
+        "credit report", "driver license", "drivers license", "passport",
+        "personal financial statement", "resume", "background",
+        "trust cert", "entity doc", "operating agreement", "articles of",
+    ]
+    if any(k in blob for k in borrower_level_kw):
+        return "", ""
 
-═══ ROUTING GUIDE ═══
-  Paystubs, W-2s, 1099s, 1040s, transcripts, extensions,
-  K-1s, 1065s, 1120Ss, Schedule C, VOE, P&L, 1095-C        -> Income
-  Bank/brokerage/retirement statements                       -> Assets
-  HOI, mortgage stmts, title profiles, property profiles,
-  tax bills, leases on OTHER properties                      -> REO Documentation
-  Credit report, credit invoice                              -> Credit Report
-  1003/URLA, CD, LE, DL, initial disclosures,
-  lock confirmation, loan quotes, pre-approval               -> Disclosures
-  Purchase contract / RPA                                    -> Purchase Docs
-  Prelim title, escrow instructions, title commitment        -> Escrow-Title
-  Appraisal                                                  -> Appraisal
-  AUS/DU/LP findings, credit supplements                    -> Loan Reports
-  Trust / LLC / entity docs                                  -> Trust & Entity Docs
+    property_address = (ai_property_address or "").strip().strip(",")
+    if not property_address:
+        return "", ""
 
-═══ CRITICAL RULES ═══
-1. W-2 format is INCOME - W2 - [Employer] - [Borrower Name] - [Year].pdf
-   Employer comes BEFORE borrower name. Never omit INCOME prefix.
-2. All tax returns, transcripts, extensions: INCOME - 1040 Tax Return - [Year].pdf
-   No borrower name in the filename for 1040s. Never omit INCOME prefix.
-3. Paystub is INCOME even if the word "statement" appears. Do not route payroll to Assets.
-4. Driver license always routes to Disclosures, never Submittal Folder.
-5. REO address fields: street address only — omit city, state, and zip."""
+    category = ai_category if ai_category in PROPERTY_SUBFOLDERS else ""
+    if not category:
+        esc_kw    = ["escrow", "title", "insurance", "hoi ", "homeowners insurance"]
+        dd_kw     = ["appraisal", "inspection", "due diligence", "environmental", "survey"]
+        loc_kw    = ["line of credit", "loc statement", "heloc"]
+        lender_kw = ["financing quote", "lender form", "loan approval", "underwrit",
+                     "sizer", "term sheet"]
+        if any(k in blob for k in esc_kw):
+            category = "Escrow, Title, Insurance"
+        elif any(k in blob for k in dd_kw):
+            category = "Due Diligence"
+        elif any(k in blob for k in loc_kw):
+            category = "Lines of Credit"
+        elif any(k in blob for k in lender_kw):
+            category = "Lender Forms"
+        else:
+            category = DEFAULT_PROPERTY_SUBFOLDER
 
-# ── Routing override (keyword safety net) ───────────────────
-def apply_routing_override(subfolder, doc_type, hoffman_name):
-    blob = f"{doc_type} {hoffman_name}".lower()
+    return property_address, category
 
-    income_kw = ["paystub", "pay stub", "payroll", "earnings statement", "w-2", "w2 ",
-                 "1099", "tax return", "1040", "k-1", "k1 ", "schedule c", "voe", "wvoe",
-                 "p&l", "profit and loss", "1065", "1120", "1095-c", "1095c",
-                 "tax transcript", "tax extension", "year-end paystub", "income -", "income-",
-                 "w2 form pay rate"]
-    if any(k in blob for k in income_kw):
-        return "Income"
-
-    reo_kw = ["reo", "mortgage statement", "mtg stmnt", "mtg chase", "mtg - ",
-              "homeowners insurance", "hoi ", "lease agreement", "rental agreement",
-              "title profile", "property profile", "tax bill", "property tax"]
-    if any(k in blob for k in reo_kw):
-        return "REO Documentation"
-
-    asset_kw = ["asset", "bank statement", "checking", "savings", "brokerage",
-                "401k", "401(k)", "retirement", "ira ", "money market"]
-    if any(k in blob for k in asset_kw):
-        return "Assets"
-
-    if "credit report" in blob or "credit report invoice" in blob:
-        return "Credit Report"
-
-    disc_kw = ["disclosure", "loan estimate", "closing disclosure", "intent to proceed",
-               " le ", " cd ", "cd signed", "initial disc", "lock-confirmation",
-               "lock confirmation", "pre-approval", "pre approval", "loan quote",
-               "estimated loan", "live file submission", "driver", "drivers license",
-               "driver's license", " dl ", "dl -", "id - dl", "passport", "government id",
-               "1003", "urla", "uniform residential loan application"]
-    if any(k in blob for k in disc_kw):
-        return "Disclosures"
-
-    purchase_kw = ["purchase contract", "purchase agreement", "residential purchase", "rpa "]
-    if any(k in blob for k in purchase_kw):
-        return "Purchase Docs"
-
-    esc_kw = ["escrow", "escrow-title", "prelim", "preliminary report", "title commitment"]
-    if any(k in blob for k in esc_kw):
-        return "Escrow-Title"
-
-    if "appraisal" in blob:
-        return "Appraisal"
-
-    loan_report_kw = ["aus", "du findings", "lp findings", "desktop underwriter",
-                      "loan prospector", "credit supplement"]
-    if any(k in blob for k in loan_report_kw):
-        return "Loan Reports"
-
-    entity_kw = ["trust", "llc", "operating agreement", "articles of", "entity"]
-    if any(k in blob for k in entity_kw):
-        return ENTITY_SUBFOLDER
-
-    return subfolder if subfolder in C2_SUBFOLDERS else DEFAULT_SUBFOLDER
+def _normalize_address(s):
+    """Loose match key for property folder names — ignores case, punctuation,
+    and spacing so '930 B St' and '930 B St.' resolve to the same folder."""
+    return re.sub(r"[^a-z0-9]+", "", (s or "").lower())
 
 # ── Filename fallback ────────────────────────────────────────
 def parse_filename_fallback(filename):
     name = os.path.splitext(os.path.basename(filename))[0] + ".pdf"
-    return {"doc_type": "unknown", "hoffman_name": name,
-            "subfolder": apply_routing_override(DEFAULT_SUBFOLDER, name, name)}
+    return {"doc_type": "unknown", "file_name": name, "property_address": "", "category": ""}
 
 # ── Claude label call ────────────────────────────────────────
 def call_claude_label(b64_small, original_filename):
@@ -724,11 +666,42 @@ def dbx_create_folder(token, path):
     if r.status_code not in (200, 409):
         print(f"  ~ mkdir {path}: {r.status_code} {r.text[:80]}")
 
-def dbx_ensure_structure(token, base, borrower, sub_folder):
+def dbx_list_folder_names(token, path):
+    """Immediate child folder names at `path`, or [] on any error (path
+    missing, timeout, etc.) — used only for best-effort dedup, never
+    load-bearing."""
+    try:
+        r = requests.post(
+            "https://api.dropboxapi.com/2/files/list_folder",
+            headers=dbx_headers(token),
+            json={"path": path, "recursive": False, "limit": 200,
+                  "include_non_downloadable_files": False},
+            timeout=20,
+        )
+        if r.status_code != 200:
+            return []
+        return [e["name"] for e in r.json().get("entries", []) if e.get(".tag") == "folder"]
+    except Exception:
+        return []
+
+def dbx_resolve_property_folder(token, base, borrower, detected_address):
+    """Reuses an existing sibling property folder if its name matches
+    `detected_address` once case/punctuation/spacing is ignored, so the same
+    property doesn't fork into near-duplicate folders across saves."""
+    existing = dbx_list_folder_names(token, f"{base}/{borrower}")
+    target = _normalize_address(detected_address)
+    for name in existing:
+        if _normalize_address(name) == target:
+            return name
+    return detected_address
+
+def dbx_ensure_property_structure(token, base, borrower, property_folder, category):
     dbx_create_folder(token, f"{base}/{borrower}")
-    dbx_create_folder(token, f"{base}/{borrower}/{sub_folder}")
-    for sf in C2_SUBFOLDERS:
-        dbx_create_folder(token, f"{base}/{borrower}/{sub_folder}/{sf}")
+    if property_folder:
+        dbx_create_folder(token, f"{base}/{borrower}/{property_folder}")
+        dbx_create_folder(token, f"{base}/{borrower}/{property_folder}/{category}")
+    else:
+        dbx_create_folder(token, f"{base}/{borrower}/{FINANCIALS_FOLDER}")
 
 def dbx_upload(token, path, pdf_bytes):
     arg = {"path": path, "mode": "add", "autorename": True, "mute": True}
@@ -880,7 +853,6 @@ def label_and_save():
         body       = request.get_json(force=True)
         borrower   = (body.get("borrower") or "").strip()
         account    = (body.get("account") or "uwm").strip().lower()
-        sub_folder = (body.get("sub_folder") or "Purchase_Submission Folder").strip()
         filename   = (body.get("filename") or "document.pdf").strip()
         b64        = body.get("base64") or ""
 
@@ -901,34 +873,47 @@ def label_and_save():
             print(f"  ~ Claude label failed ({e}); using filename fallback")
             label = parse_filename_fallback(filename)
 
-        hoffman_name = (label.get("hoffman_name") or filename).strip()
-        if not hoffman_name.lower().endswith(".pdf"):
-            hoffman_name += ".pdf"
+        file_name = (label.get("file_name") or filename).strip()
+        if not file_name.lower().endswith(".pdf"):
+            file_name += ".pdf"
         for ch in '/\\:*?"<>|':
-            hoffman_name = hoffman_name.replace(ch, "-")
+            file_name = file_name.replace(ch, "-")
 
-        subfolder = apply_routing_override(
-            label.get("subfolder", DEFAULT_SUBFOLDER),
-            label.get("doc_type", ""),
-            hoffman_name,
+        property_address, category = classify_document(
+            label.get("doc_type", ""), file_name,
+            label.get("property_address", ""), label.get("category", ""),
         )
 
-        dbx_ensure_structure(token, base, borrower, sub_folder)
-        dest       = f"{base}/{borrower}/{sub_folder}/{subfolder}/{hoffman_name}"
+        if property_address:
+            # Reuse an existing property folder if one already matches
+            # (case/punctuation-insensitive) so repeated saves for the same
+            # property don't fork into near-duplicate folders.
+            property_folder = dbx_resolve_property_folder(token, base, borrower, property_address)
+        else:
+            property_folder = ""
+
+        dbx_ensure_property_structure(token, base, borrower, property_folder, category)
+        if property_folder:
+            dest_dir = f"{base}/{borrower}/{property_folder}/{category}"
+        else:
+            dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}"
+        dest       = f"{dest_dir}/{file_name}"
         final_path = dbx_upload(token, dest, pdf_bytes)
 
-        print(f"  OK {filename} -> [{subfolder}] {os.path.basename(final_path)}")
+        routed_label = f"{property_folder}/{category}" if property_folder else FINANCIALS_FOLDER
+        print(f"  OK {filename} -> [{routed_label}] {os.path.basename(final_path)}")
 
         # ── Track last saved folder for Pre-UW auto-pull ──────
         tok = request.headers.get("X-Session-Token", "default")
-        borrower_folder = f"{base}/{borrower}/{sub_folder}"
-        LAST_SAVED_STATE[tok] = {"folder": borrower_folder, "borrower": borrower, "account": account}
+        LAST_SAVED_STATE[tok] = {"folder": dest_dir, "borrower": borrower, "account": account}
         return jsonify({
             "ok": True,
-            "hoffman_name":  os.path.basename(final_path),
-            "subfolder":     subfolder,
-            "dropbox_path":  final_path,
-            "doc_type":      label.get("doc_type", ""),
+            "file_name":        os.path.basename(final_path),
+            "property_address": property_folder,
+            "category":         category or FINANCIALS_FOLDER,
+            "subfolder":        routed_label,
+            "dropbox_path":     final_path,
+            "doc_type":         label.get("doc_type", ""),
         })
 
     except requests.HTTPError as e:

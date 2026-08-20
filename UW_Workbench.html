@@ -417,7 +417,7 @@
     <button class="launch-card" onclick="enterTool('stacked')">
       <div class="launch-num">01</div>
       <div class="launch-name">Stacked Files</div>
-      <div class="launch-desc">Drop loan documents — AI reads each PDF, applies the Hoffman naming convention, and files it to the correct C2 subfolder in Dropbox.</div>
+      <div class="launch-desc">Drop loan documents — AI reads each PDF, names it, and files it under the right property (or + Financials) in the client's Dropbox folder.</div>
     </button>
     <button class="launch-card" onclick="enterTool('preuw')">
       <div class="launch-num">02</div>
@@ -456,22 +456,8 @@
           <label class="field-label">Borrower (Last, First)</label>
           <input type="text" id="borrower" placeholder="e.g. Martinez, Oscar" autocomplete="off">
         </div>
-        <div>
-          <label class="field-label">Loan Purpose</label>
-          <div style="display:flex;gap:8px;">
-            <button id="purposePurchase" data-purpose="Purchase"
-              style="flex:1;padding:10px 12px;border-radius:8px;border:1.5px solid var(--green-border);background:var(--green-light);text-align:left;font-family:inherit;cursor:pointer;">
-              <div style="font-size:13px;font-weight:700;color:var(--green-deep);">Purchase</div>
-              <div id="folderPreviewPurchase" style="font-size:10.5px;color:#5a6d85;font-family:ui-monospace,'SF Mono',Menlo,monospace;margin-top:2px;">Purchase_Submission Folder - 2026</div>
-            </button>
-            <button id="purposeRefi" data-purpose="Refinance"
-              style="flex:1;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#fbfcfc;text-align:left;font-family:inherit;cursor:pointer;">
-              <div style="font-size:13px;font-weight:700;color:var(--green-deep);">Refinance</div>
-              <div id="folderPreviewRefi" style="font-size:10.5px;color:#5a6d85;font-family:ui-monospace,'SF Mono',Menlo,monospace;margin-top:2px;">Refinance_Submission Folder - 2026</div>
-            </button>
-          </div>
-        </div>
       </div>
+      <div style="font-size:11px;color:#8a93a6;margin-top:6px;line-height:1.45;">Each file is read by AI and routed automatically to the right property folder (or + Financials for borrower-level docs like tax returns, ID, and credit reports) under this borrower.</div>
 
       <label class="field-label" style="margin-top:16px;">Dropbox Account</label>
       <div style="padding:10px 14px;background:var(--green-light);border:1.5px solid var(--green-border);border-radius:9px;display:flex;align-items:center;gap:10px;">
@@ -487,7 +473,7 @@
       <div class="section-eyebrow">Stack Files</div>
       <div class="dropzone" id="drop">
         <div class="big">Drop PDFs here</div>
-        <div class="small">or click to browse · each file is auto-named (Hoffman) and routed to its C2 subfolder</div>
+        <div class="small">or click to browse · each file is auto-named and routed to its property folder (or + Financials)</div>
       </div>
       <input type="file" id="fileInput" accept="application/pdf" multiple hidden>
 
@@ -665,35 +651,6 @@ document.querySelectorAll('.acct-btn').forEach(b => {
   });
 });
 
-// ---------- purpose toggle ----------
-let loanPurpose = 'Purchase';
-const year = new Date().getFullYear();
-function getSubFolder() {
-  return `${loanPurpose}_Submission Folder - ${year}`;
-}
-function updatePurposeUI() {
-  const pp = document.getElementById('purposePurchase');
-  const pr = document.getElementById('purposeRefi');
-  if (!pp || !pr) return;
-  if (loanPurpose === 'Purchase') {
-    pp.style.border = '1.5px solid var(--green-border)'; pp.style.background = '#fffdf5';
-    pr.style.border = '1px solid var(--line)'; pr.style.background = '#fbfcfc';
-  } else {
-    pr.style.border = '1.5px solid var(--green-border)'; pr.style.background = '#fffdf5';
-    pp.style.border = '1px solid var(--line)'; pp.style.background = '#fbfcfc';
-  }
-}
-document.addEventListener('DOMContentLoaded', function() {
-  const pp = document.getElementById('purposePurchase');
-  const pr = document.getElementById('purposeRefi');
-  if (pp) pp.addEventListener('click', () => { loanPurpose = 'Purchase'; updatePurposeUI(); });
-  if (pr) pr.addEventListener('click', () => { loanPurpose = 'Refinance'; updatePurposeUI(); });
-  // set year in previews
-  const y = new Date().getFullYear();
-  if (document.getElementById('folderPreviewPurchase')) document.getElementById('folderPreviewPurchase').textContent = `Purchase_Submission Folder - ${y}`;
-  if (document.getElementById('folderPreviewRefi')) document.getElementById('folderPreviewRefi').textContent = `Refinance_Submission Folder - ${y}`;
-});
-
 // ---------- server ping ----------
 async function pingServer() {
   const dot = document.getElementById('serverDot');
@@ -710,7 +667,7 @@ pingServer();
 setInterval(pingServer, 15000);
 
 // ---------- file queue ----------
-let files = []; // { id, file, status, name, subfolder, error }
+let files = []; // { id, file, status, name, subfolder, property, error }
 let uid = 0;
 
 const drop = document.getElementById('drop');
@@ -782,7 +739,6 @@ function logLine(text, cls = '') {
 // ---------- save all ----------
 saveBtn.addEventListener('click', async () => {
   const borrower = document.getElementById('borrower').value.trim();
-  const subFolder = getSubFolder();
   if (!borrower) { alert('Enter the borrower name (Last, First) first.'); return; }
 
   const toSave = files.filter(f => f.status === 'queued' || f.status === 'error');
@@ -790,7 +746,7 @@ saveBtn.addEventListener('click', async () => {
 
   saveBtn.disabled = true;
   logEl.innerHTML = ''; logEl.style.display = 'block';
-  logLine(`Borrower: ${borrower}  ·  Account: ${account.toUpperCase()}  ·  ${subFolder}`, 'dim');
+  logLine(`Borrower: ${borrower}  ·  Account: ${account.toUpperCase()}`, 'dim');
 
   logLine(`Saving ${toSave.length} file(s)…`, 'dim');
 
@@ -803,16 +759,18 @@ saveBtn.addEventListener('click', async () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          borrower, account, sub_folder: subFolder,
+          borrower, account,
           filename: f.file.name, base64: b64
         })
       });
       const data = await r.json();
       if (!r.ok || data.error) throw new Error(data.error || ('HTTP ' + r.status));
       // tolerant field reading — match whatever uw_server.py returns
-      f.name = data.hoffman_name || data.filename || data.name || '(named)';
+      f.name = data.file_name || data.hoffman_name || data.filename || data.name || '(named)';
       f.subfolder = data.subfolder || data.folder || data.dropbox_subfolder || '(routed)';
       f.status = 'done'; ok++;
+      // AI-detected the property/category from the document itself — worth a
+      // glance since a misread address would create a stray property folder.
       logLine(`✓ ${f.file.name}\n    → ${f.name}  [${f.subfolder}]`, 'ok');
     } catch (err) {
       f.status = 'error'; f.error = err.message; fail++;
