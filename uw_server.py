@@ -513,8 +513,8 @@ PSC's folder structure for a confirmed client:
   <Borrower>/+ Financials/Tax Returns/<file>         — 1040s, 1065s, 1120s, K-1s, tax transcripts
   <Borrower>/+ Financials/<file>                     — other borrower-level docs (paystub, W-2, 1099, credit report, driver license, passport, personal financial statement, resume) that don't fit Bank Statements or Tax Returns
   <Borrower>/+ Entity Docs/<file>                    — entity/trust/LLC formation and governance docs (EIN letter, operating agreement, articles of organization, trust certification)
-  <Borrower>/<Property Address>/Lender Forms/<file>  — financing quotes, sizer/underwriting worksheets, loan approval, lender paperwork for that property
-  <Borrower>/<Property Address>/Property Info/<file> — rent rolls, P&L/income-expense, tax bills, cap ex, title profiles, appraisals, and other general property records
+  <Borrower>/<Property Address>/Lender Forms/<file>  — financing quotes, loan approval, lender-specific paperwork for that property
+  <Borrower>/<Property Address>/Property Info/<file> — rent rolls, P&L/income-expense, cash flow statements, tax bills, cap ex, title profiles, appraisals, sizer/underwriting worksheets, leases, offering memoranda (OM), and other general property records
   <Borrower>/<Property Address>/Escrow, Title, Insurance/<file> — escrow docs, title commitments, HOI/insurance policies for that property
 
 ALLOWED categories (choose exactly one, only when the document is tied to a specific property): {", ".join(PROPERTY_SUBFOLDERS)}
@@ -524,14 +524,16 @@ Return ONLY a JSON object, no prose, no markdown fences:
 
 FIELD RULES:
 
-doc_type — a short human label, e.g. "Mortgage Statement", "1040 Tax Return", "Financing Quote", "Title Profile", "Homeowners Insurance", "Driver License", "Bank Statement", "Rent Roll".
+doc_type — a short human label, e.g. "Mortgage Statement", "1040 Tax Return", "Financing Quote", "Title Profile", "Homeowners Insurance", "Driver License", "Bank Statement", "Rent Roll", "Sizer", "Lease", "OM" (Offering Memorandum), "Cash Flow".
 
 property_address — the street address (street only, no city/state/zip) of the SUBJECT property this document is about, if it's clearly about one specific property PSC is financing or tracking. If it's a borrower-level document not about any single property (paystub, W-2, 1099, 1040/tax return, K-1, credit report, driver license, passport, personal financial statement, resume/background, entity/trust/LLC formation docs, bank/brokerage statements not securing a specific property), return an EMPTY STRING "". If you cannot confidently identify a specific street address, leave this empty rather than guessing — it is better to file into + Financials than to create a wrong or duplicate property folder.
 
 category — one of the ALLOWED categories above, chosen ONLY when property_address is non-empty. Use "" otherwise.
-  Lender Forms              — financing quotes, term sheets, underwriting/"sizer" worksheets, loan approval/lender-specific paperwork for that property
-  Property Info             — rent rolls, P&L/income-expense statements, leases, tax bills, cap ex, title profiles, appraisals, inspections, reposition plans, LOC statements tied to the property — the general bucket for property records
+  Lender Forms              — financing quotes, term sheets, loan approval/lender-specific paperwork for that property
+  Property Info             — rent rolls, P&L/income-expense statements, cash flow statements/proformas, leases, offering memoranda (OM), tax bills, cap ex, title profiles, appraisals, inspections, reposition plans, sizer/underwriting worksheets, LOC statements tied to the property — the general bucket for property records
   Escrow, Title, Insurance  — title commitments/policies, escrow instructions, HOI/insurance policies for that property's transaction
+
+  Title Profile vs. Title Commitment/Policy — do not confuse these two. A "Title Profile" is a general property/ownership RESEARCH report from a title company (e.g. Chicago Title, First American) — typically titled "Property Profile" by the vendor itself, containing sections like a cover sheet, property photo, property overview, ownership/vesting history, and tax information. It is informational, not tied to an active escrow, and goes to Property Info. A "Title Commitment" or "Title Policy" is a formal legal document tied to an active closing/escrow transaction (insuring title, listing exceptions/exclusions for a specific pending transaction) and goes to Escrow, Title, Insurance instead. If a title-company document reads like a research/overview report rather than a transaction-specific legal commitment or policy, classify it as "Title Profile" under Property Info regardless of what the vendor printed as its own document title.
 
 form_status — ONLY set when category is "Lender Forms": return "Signed" if the document shows completed signatures/initials/executed dates, or "Unsigned" if it is a blank template, unexecuted form, or you cannot tell. Use "" when category is not "Lender Forms".
 
@@ -559,15 +561,19 @@ file_name — a clean filename ending in .pdf, following PSC's exact naming conv
     Rent Roll - [Month Year].pdf
     P&L - [Year].pdf
     P&L - YTD [Year] thru [Month].pdf
+    Cash Flow - [Year].pdf  (or "Cash Flow - [Street Address].pdf" for a proforma not tied to one year)
     Tax Bill - [Year range] [Street Address].pdf
     Cap Ex - [Year range].pdf
     Title Profile - [Street Address].pdf
+    Sizer - [Street Address] - [MM-DD-YY].pdf
+    Example: Sizer - 930 B St - 08-17-26.pdf
+    Lease - [Unit/Suite] - [Tenant Name].pdf  (use "[Street Address]" instead of unit/suite if the document doesn't specify one)
+    OM - [Street Address].pdf  (Offering Memorandum — always abbreviate to "OM" in the filename)
     (for other Property Info docs not listed: "[Doc Type] - [Street Address or detail].pdf")
 
   Lender Forms:
     [Doc Type] - [Street Address] - [MM-DD-YY].pdf
     Example: Financing Quote - 5253 El Cajon Blvd - 06-11-26.pdf
-    Example: Sizer - 930 B St - 08-17-26.pdf
 
   Escrow, Title, Insurance:
     [Doc Type] - [Street Address].pdf
@@ -619,9 +625,13 @@ def classify_document(doc_type, file_name, ai_property_address, ai_category,
 
     category = ai_category if ai_category in PROPERTY_SUBFOLDERS else ""
     if not category:
-        esc_kw    = ["escrow", "title", "insurance", "hoi ", "homeowners insurance"]
-        lender_kw = ["financing quote", "lender form", "loan approval", "underwrit",
-                     "sizer", "term sheet", "line of credit", "loc statement", "heloc"]
+        # NOTE: bare "title" is deliberately excluded — it would also match
+        # "Title Profile" (a Property Info document, not an escrow/title
+        # document). Only specific escrow/title-transaction phrases here.
+        esc_kw    = ["escrow", "title commitment", "title policy", "title insurance",
+                     "preliminary title", "insurance", "hoi ", "homeowners insurance"]
+        lender_kw = ["financing quote", "lender form", "loan approval",
+                     "term sheet", "line of credit", "loc statement", "heloc"]
         if any(k in blob for k in esc_kw):
             category = "Escrow, Title, Insurance"
         elif any(k in blob for k in lender_kw):
