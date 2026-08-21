@@ -531,7 +531,6 @@
           <div class="section-eyebrow" style="margin-bottom:0;">Pre-UW Analysis</div>
           <div style="display:flex;gap:8px;">
             <button id="pu-copyBtn" class="btn" style="background:var(--green-light);color:var(--green-border);border:1px solid var(--green-border);padding:8px 14px;font-size:12.5px;">Copy Full</button>
-            <button id="pu-ariveBtn" class="btn" style="background:var(--green-deep);color:var(--green-border);border:1.5px solid var(--green-border);padding:8px 14px;font-size:12.5px;font-weight:700;">Copy for Arive</button>
             <button id="pu-pdfBtn" class="btn" onclick="downloadPreuwPdf()" style="background:#1a3a5c;color:#ffffff;border:1.5px solid #2a5a8c;padding:8px 14px;font-size:12.5px;font-weight:700;">📄 Download PDF</button>
           </div>
         </div>
@@ -960,29 +959,6 @@ saveBtn.addEventListener('click', async () => {
     navigator.clipboard.writeText(resultEl.dataset.rawMd || resultEl.textContent);
     copyBtn.textContent='Copied!';
     setTimeout(()=>{copyBtn.textContent='Copy Full';},1800);
-  });
-
-  // Copy for Arive — summarize via server then copy
-  const ariveBtn = document.getElementById('pu-ariveBtn');
-  ariveBtn.addEventListener('click', async () => {
-    if (!resultEl.dataset.rawMd && !resultEl.textContent) return;
-    ariveBtn.disabled = true;
-    ariveBtn.textContent = 'Summarizing…';
-    try {
-      const r = await fetch(SERVER + '/summarize-for-arive', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ full_analysis: resultEl.dataset.rawMd || resultEl.textContent })
-      });
-      const data = await r.json();
-      if (!r.ok || data.error) throw new Error(data.error || 'HTTP ' + r.status);
-      await navigator.clipboard.writeText(data.summary);
-      ariveBtn.textContent = '✓ Copied for Arive!';
-      setTimeout(()=>{ ariveBtn.textContent='Copy for Arive'; ariveBtn.disabled=false; }, 2500);
-    } catch(e) {
-      ariveBtn.textContent = '✗ Error';
-      setTimeout(()=>{ ariveBtn.textContent='Copy for Arive'; ariveBtn.disabled=false; }, 2000);
-    }
   });
 
   // ── PDF Download ──────────────────────────────────────────
