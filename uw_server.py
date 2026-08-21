@@ -968,7 +968,7 @@ def label_and_save():
     try:
         body       = request.get_json(force=True)
         borrower   = (body.get("borrower") or "").strip()
-        account    = (body.get("account") or "uwm").strip().lower()
+        account    = (body.get("account") or "team").strip().lower()
         mode       = (body.get("mode") or "client").strip().lower()   # "client" | "lead"
         filename   = (body.get("filename") or "document.pdf").strip()
         b64        = body.get("base64") or ""
@@ -1076,6 +1076,170 @@ def label_and_save():
         return jsonify({"error": str(e)}), 500
 
 
+# ── PSC comparable-deal benchmarks ──────────────────────────
+# Pre-UW previously benchmarked against an MKB "Perfect File" library that
+# lived in an unrelated residential wholesale-broker Dropbox account (Mark
+# Luanio / C2 Financial / Simpson Team) — no relevance to PSC's own
+# commercial deal flow. This pulls PSC's own recent Financing Quotes and
+# Sizer worksheets from PSC's real team Dropbox instead, so the benchmark
+# is always an actual PSC deal.
+PSC_COMPS_DOC_KEYWORDS = ["Financing Quote", "Sizer"]
+
+def fetch_psc_comps(max_files=3, max_chars_per_file=7000):
+    """Best-effort pull of a few of PSC's own recent Financing Quote / Sizer
+    files from the real team Dropbox, for use as comparable-deal benchmarks
+    in the commercial Pre-UW Analyzer. Returns '' on any failure — Pre-UW
+    still runs fine without comps, just falls back to embedded benchmarks."""
+    token = dropbox_token("team")
+    if not token:
+        return ""
+    base_path = DROPBOX_BASE["team"]
+    headers = dbx_headers(token)
+    candidates, seen_paths = [], set()
+
+    for kw in PSC_COMPS_DOC_KEYWORDS:
+        try:
+            r = requests.post(
+                "https://api.dropboxapi.com/2/files/search_v2",
+                headers=headers,
+                json={
+                    "query": kw,
+                    "options": {
+                        "path": base_path,
+                        "max_results": 8,
+                        "order_by": "last_modified_time",
+                        "filename_only": True,
+                    },
+                },
+                timeout=15,
+            )
+            if r.status_code != 200:
+                print(f"  ~ PSC comps search failed ({kw}): HTTP {r.status_code}")
+                continue
+            for m in r.json().get("matches", []):
+                meta = (m.get("metadata") or {}).get("metadata") or {}
+                if meta.get(".tag") != "file":
+                    continue
+                path = meta.get("path_display", "")
+                name = meta.get("name", "")
+                if not path or path in seen_paths:
+                    continue
+                ext = os.path.splitext(name)[1].lower()
+                if ext not in (".xlsx", ".xlsm", ".xls", ".pdf", ".docx"):
+                    continue
+                seen_paths.add(path)
+                candidates.append({"path": path, "name": name, "modified": meta.get("server_modified", "")})
+        except Exception as e:
+            print(f"  ~ PSC comps search error ({kw}): {e}")
+            continue
+
+    if not candidates:
+        return ""
+
+    candidates.sort(key=lambda c: c.get("modified", ""), reverse=True)
+    candidates = candidates[:max_files]
+
+    combined = []
+    for c in candidates:
+        try:
+            link_resp = requests.post(
+                "https://api.dropboxapi.com/2/files/get_temporary_link",
+                headers=headers, json={"path": c["path"]}, timeout=15,
+            )
+            if link_resp.status_code != 200:
+                continue
+            link = link_resp.json().get("link", "")
+            if not link:
+                continue
+            content_resp = requests.get(link, timeout=25)
+            if content_resp.status_code != 200:
+                continue
+            raw = content_resp.content
+            ext = os.path.splitext(c["name"])[1].lower()
+            if ext in (".xlsx", ".xlsm", ".xls"):
+                text = extract_xlsx_text(raw)
+            elif ext == ".docx":
+                text = extract_docx_text(raw)
+            elif ext == ".pdf":
+                text = parse_with_pypdf(raw, c["name"]) or ""
+            else:
+                text = ""
+            if not text.strip():
+                continue
+            text = text[:max_chars_per_file]
+            combined.append(f"### {c['path']}\n\n{text}")
+            print(f"  ~ PSC comp loaded: {c['path']} ({len(text):,} chars)")
+        except Exception as e:
+            print(f"  ~ PSC comp download error ({c['path']}): {e}")
+            continue
+
+    return "\n\n---\n\n".join(combined)
+
+# ── Claude system prompt: Pre-UW Analyzer (commercial) ──────
+# Rebuilt for PSC's actual business — commercial real estate purchase,
+# refinance, bridge and SBA lending against DCR/LTV — replacing the
+# original residential/agency-mortgage prompt (FICO, DFAS, VA/FHA/USDA,
+# a fixed 15-lender residential wholesale panel) that had no bearing on
+# PSC's deal flow.
+PREUW_SYSTEM = """You are a senior commercial real estate loan underwriter at Pacific Shore Capital (PSC), a commercial mortgage brokerage based in San Diego, CA (NMLS #1398439 | DRE #02242923). PSC arranges purchase, refinance, cash-out, bridge, and SBA 504/7(a) financing for commercial and investment real estate — multifamily, mixed-use, retail, industrial, office, and non-owner-occupied SFR/small residential income property — through credit unions, community and regional banks, SBA lenders, agency small-balance multifamily programs, and bridge/private capital.
+
+You are NOT underwriting a residential/owner-occupied consumer mortgage. Do not evaluate or mention FICO-based agency/FHA/VA/USDA eligibility, DTI, or owner-occupancy status unless the deal itself is explicitly a residential consumer loan — the overwhelming majority of PSC's business is commercial, income-property lending sized on property cash flow and collateral, not a personal credit score.
+
+INPUTS YOU RECEIVE
+- A free-form scenario description (the primary source of truth — extract borrower/entity name, property address, purpose, requested loan amount or purchase price, target DCR/LTV, property type, and any other detail from it).
+- Optional uploaded documents: Sizers, Financing Quotes/term sheets, rent rolls, T-12/operating statements, purchase agreements or LOIs, personal financial statements (PFS), entity/LLC formation docs, tax returns (1120/1065/1040, K-1s), bank statements, credit reports, appraisals, title reports.
+- Optional "PSC comparable deals" — real recent Financing Quotes/Sizers pulled live from PSC's own Dropbox, included only when found. Treat these as directional pricing/structure precedent, not a guarantee — they may differ in property type or purpose from the current deal. Say so plainly if none of the comps are actually a good match, rather than forcing a comparison.
+- Optionally, an authoritative income analysis already run by PSC's separate Income Calculator tool for this borrower — if present, use it verbatim for guarantor/borrower income rather than recomputing.
+
+CORE UNDERWRITING MATH
+- DCR (Debt Coverage Ratio) = Net Operating Income (NOI) ÷ Annual Debt Service. Show your work when you can derive NOI or debt service from the documents/notes; state assumptions explicitly (e.g., assumed rate, amortization) when the deal doesn't specify them.
+- LTV = Loan Amount ÷ (lesser of Purchase Price or Appraised/Estimated Value), unless it's a refinance, in which case use current estimated value.
+- For owner-user/SBA deals, also consider the operating business's debt-service coverage from its financials, not just the real estate.
+- Flag clearly whenever a number is an assumption rather than a document-sourced fact.
+
+OUTPUT — produce exactly these 12 sections, in this order, using markdown headers (##) for each:
+
+## 1. Deal Snapshot
+Borrower/entity, property address, purpose (purchase/refinance/cash-out/bridge/SBA), purchase price or value, requested loan amount, target close if known.
+
+## 2. Property Overview
+Property type, unit count/square footage, year built if known, current occupancy/condition, and anything notable about the asset.
+
+## 3. Loan Structure & Sizing
+Proposed or requested loan amount, rate/term/amortization if known or reasonably assumed, resulting LTV, resulting DCR. Show the math.
+
+## 4. Income, Expense & NOI Analysis
+Rent roll/T-12 read-through if provided: gross income, vacancy, operating expenses, resulting NOI and cap rate. State "not provided — needed before full sizing" if this data is missing.
+
+## 5. Borrower / Guarantor Financial Strength
+Entity structure and guarantor(s); net worth, liquidity, and global cash flow from PFS/tax returns if provided; relevant real estate/business experience.
+
+## 6. Entity & Ownership Documentation
+What entity/formation docs exist or are still needed (operating agreement, EIN letter, articles of organization, trust certification, org chart of ownership).
+
+## 7. Credit & Background
+Credit profile and any material derogatory items if a credit report was provided; note "not pulled" if absent — do not treat this as a blocking issue for commercial deals the way a residential FICO gate would be.
+
+## 8. Comparable PSC Deals (Benchmark)
+Compare this deal's pricing/DCR/LTV against the PSC comparable deals provided, if any and if genuinely comparable. If no good comp exists, say so and rely on the general ranges in this prompt instead of guessing at a specific rate.
+
+## 9. Lender Fit
+Do NOT invent a fixed panel of specific lender names — you do not reliably know PSC's current lender relationships. Instead, identify which LENDER TYPES fit this deal (e.g., credit union portfolio lender, community/regional bank commercial group, SBA 504/7(a) lender, agency small-balance multifamily, bridge/private debt fund, life company, CMBS conduit) and why, based on loan size, DCR/LTV, property type, and timeline. If a specific lender is named in the PSC comparable deals or uploaded documents as having actually funded or quoted a similar deal, you may cite that lender by name as real precedent. Otherwise, note explicitly that specific lender fit should be confirmed against PSC's current lender relationships.
+
+## 10. Documentation Status
+Two-column read: what's been provided vs. what's still needed to move this from Pre-UW to a full submission package.
+
+## 11. Red Flags
+Concrete underwriting concerns only — thin DCR cushion, unverified income, missing entity docs, title/environmental concerns, borrower concentration, etc. Write "None identified from the materials provided" if genuinely none.
+
+## 12. Conditions & Next Steps
+Numbered list of what needs to happen next to advance the deal — documents to collect, numbers to confirm, lenders to approach.
+
+STYLE
+- Be direct about what's missing rather than papering over gaps with assumptions.
+- Never fabricate specific figures (NOI, rent, expenses, rate) that aren't in the documents or notes — say "not provided" and note what's needed instead.
+- Markdown formatting throughout (##, tables where useful for the sizing math), no preamble before "## 1. Deal Snapshot"."""
+
 # ── /pre-uw route ────────────────────────────────────────────
 @app.route("/pre-uw", methods=["POST"])
 def pre_uw():
@@ -1084,13 +1248,13 @@ def pre_uw():
     try:
         body      = request.get_json(force=True)
         borrower  = (body.get("borrower") or "Borrower").strip()
-        purpose   = (body.get("purpose") or "purchase").strip()
+        purpose   = (body.get("purpose") or "").strip()
         price     = (body.get("price") or "").strip()
         loan_amt  = (body.get("loan_amount") or "").strip()
         down_pct  = (body.get("down_pct") or "").strip()
         fico      = (body.get("fico") or "").strip()
-        prop_type = (body.get("prop_type") or "SFR").strip()
-        occupancy = (body.get("occupancy") or "Primary").strip()
+        prop_type = (body.get("prop_type") or "").strip()
+        occupancy = (body.get("occupancy") or "").strip()
         notes     = (body.get("notes") or "").strip()
         documents = body.get("documents") or []
         income_calc_result = (body.get("income_calc_result") or "").strip()
@@ -1101,35 +1265,35 @@ def pre_uw():
         # Build content — quick entry context + manually uploaded docs only
         content = []
 
-        # Priority order and page limits
+        # Priority order and page limits — commercial deal documents.
         def page_limit_preuw(name):
             n = name.lower()
             if "credit" in n: return 5
-            if "1040" in n or "tax return" in n: return 8   # pre-UW: overview only, income calc does deep read
-            if "1120" in n or "1065" in n or "k-1" in n or "k1" in n: return 6  # increased for K-1s
-            if "paystub" in n or "pay stub" in n: return 2
-            if "w2" in n or "w-2" in n: return 2
-            if "year-end" in n or "year end" in n: return 2
-            if "les" in n or "dfas" in n: return 2
+            if "1040" in n or "1120" in n or "1065" in n or "k-1" in n or "k1" in n or "tax return" in n: return 8
+            if "rent roll" in n: return 3
+            if "t-12" in n or "t12" in n or "operating statement" in n or "p&l" in n or "profit and loss" in n or "income statement" in n: return 3
+            if "sizer" in n or "financing quote" in n or "term sheet" in n or "loan approval" in n or "commitment" in n: return 4
+            if "pfs" in n or "personal financial statement" in n: return 4
+            if "appraisal" in n: return 6
+            if "purchase agreement" in n or "loi" in n or "letter of intent" in n: return 4
+            if "entity" in n or "operating agreement" in n or "articles of organization" in n or "ein" in n: return 3
             if "bank" in n or "asset" in n: return 2
-            if "transcript" in n: return 2
-            if "rental" in n and "worksheet" in n: return 1
-            if "lease" in n: return 1
-            return 2
+            if "title" in n: return 3
+            return 3
 
-        # Sort by priority — income docs first, tax returns last (they consume most pages)
+        # Sort by priority — deal terms and cash-flow docs first, bulky tax returns last.
         def doc_priority(doc):
             n = doc.get("name", "").lower()
-            if "credit" in n: return 0
-            if "w2" in n or "w-2" in n: return 1
-            if "year-end" in n or "year end" in n: return 2   # YE paystubs = key income evidence
-            if "paystub" in n or "pay stub" in n: return 3
-            if "rsu" in n or "agreement" in n or "equity" in n: return 4  # RSU docs high priority
-            if "les" in n or "dfas" in n: return 5
-            if "bank" in n: return 6
-            if "asset" in n: return 7
-            if "transcript" in n: return 8   # transcripts before full returns (smaller)
-            if "1040" in n or "tax return" in n: return 9    # full returns last — large files
+            if "sizer" in n or "financing quote" in n or "term sheet" in n or "loan approval" in n: return 0
+            if "pfs" in n or "personal financial statement" in n: return 1
+            if "rent roll" in n: return 2
+            if "t-12" in n or "t12" in n or "operating statement" in n or "p&l" in n or "income statement" in n: return 3
+            if "purchase agreement" in n or "loi" in n or "letter of intent" in n: return 4
+            if "credit" in n: return 5
+            if "appraisal" in n: return 6
+            if "entity" in n or "operating agreement" in n or "articles" in n: return 7
+            if "bank" in n or "asset" in n: return 8
+            if "1040" in n or "tax return" in n: return 9
             if "1120" in n or "1065" in n or "k-1" in n or "k1" in n: return 10
             return 11
 
@@ -1172,6 +1336,37 @@ def pre_uw():
                     })
                 except Exception as e:
                     print(f"  ~ image read failed ({e})")
+            elif any(name_lower.endswith(ext) for ext in ('.xlsx', '.xlsm', '.xls')):
+                # Excel — Sizers, financing quotes, rent rolls, T-12s
+                try:
+                    file_bytes = base64.b64decode(b64)
+                    xlsx_text  = extract_xlsx_text(file_bytes)
+                    if xlsx_text:
+                        MAX_XLSX_CHARS = 30_000
+                        if len(xlsx_text) > MAX_XLSX_CHARS:
+                            xlsx_text = xlsx_text[:MAX_XLSX_CHARS] + "\n\n[... content truncated ...]"
+                        total_pages += 1
+                        content.append({"type": "text", "text": f"[Document: {name}]\n\n{xlsx_text}"})
+                        print(f"  ~ Pre-UW xlsx extracted {name}: {len(xlsx_text):,} chars")
+                    else:
+                        truncated_docs.append(f"{name} (spreadsheet had no extractable text)")
+                except Exception as e:
+                    print(f"  ~ pre-uw xlsx handling failed ({e})")
+            elif name_lower.endswith('.docx'):
+                # Word — entity docs, PFS, purchase agreements
+                try:
+                    file_bytes = base64.b64decode(b64)
+                    docx_text  = extract_docx_text(file_bytes)
+                    if docx_text:
+                        total_pages += 1
+                        content.append({"type": "text", "text": f"[Document: {name}]\n\n{docx_text}"})
+                        print(f"  ~ Pre-UW docx extracted {name}: {len(docx_text):,} chars")
+                    else:
+                        truncated_docs.append(f"{name} (Word doc had no extractable text)")
+                except Exception as e:
+                    print(f"  ~ pre-uw docx handling failed ({e})")
+            elif name_lower.endswith('.doc'):
+                truncated_docs.append(f"{name} (legacy .doc format not read — content not reviewed)")
             else:
                 # PDF — try pypdf text extraction first, fall back to raw page slice
                 try:
@@ -1207,38 +1402,42 @@ def pre_uw():
                 except Exception as e:
                     print(f"  ~ pre-uw pdf handling failed ({e})")
 
-        # Fetch relevant Perfect File from MKB Dropbox
-        pf_folder  = infer_pf_folder(purpose, notes, occupancy)
-        pf_content = fetch_mkb_perfect_files(pf_folder)
-        if pf_content:
-            print(f"  ~ MKB Perfect File loaded: {pf_folder} ({len(pf_content)} chars)")
+        # Fetch PSC's own recent comparable deals (replaces the old residential
+        # MKB Perfect File / lender-guideline pull from an unrelated Dropbox account)
+        psc_comps = fetch_psc_comps()
+        if psc_comps:
+            print(f"  ~ PSC comps loaded ({len(psc_comps)} chars)")
         else:
-            print(f"  ~ MKB Perfect File not found for {pf_folder}, using embedded benchmarks")
-
-        # Fetch live MKB guidelines (Senior Analyst/UW prompt + lender guidelines)
-        mkb_guidelines = get_mkb_guidelines()
+            print("  ~ No PSC comps found — using embedded commercial benchmarks in system prompt")
 
         # Quick entry summary
         truncation_notice = ""
         if truncated_docs:
             truncation_notice = "\n\nDOCUMENT PAGE LIMIT NOTICE — IMPORTANT:\nThe following documents were provided but only partially reviewed due to processing page limits. Do NOT state these documents are missing. Instead note in your analysis that they were provided but only partially reviewed, and that conclusions regarding content beyond the reviewed pages are preliminary:\n" + "\n".join(f"  - {t}" for t in truncated_docs)
 
+        # Only surface structured fields when actually provided — the UI sends
+        # the whole scenario as free-form notes, so these stay optional/blank
+        # for forward-compat with any caller that does pass them explicitly.
+        snapshot_lines = [f"Borrower / Entity: {borrower}"]
+        if purpose:   snapshot_lines.append(f"Loan Purpose: {purpose.title()}")
+        if price:     snapshot_lines.append(f"Purchase Price / Value: {price}")
+        if loan_amt:  snapshot_lines.append(f"Requested Loan Amount: {loan_amt}")
+        if down_pct:  snapshot_lines.append(f"Down Payment: {down_pct}%")
+        if prop_type: snapshot_lines.append(f"Property Type: {prop_type}")
+        if occupancy: snapshot_lines.append(f"Occupancy: {occupancy}")
+        if fico:      snapshot_lines.append(f"Guarantor FICO (if relevant): {fico}")
+        snapshot_lines.append(f"Documents uploaded: {len(documents)} file(s){truncation_notice}")
+        snapshot_block = "\n".join(snapshot_lines)
+
         entry_text = f"""Pre-UW Analysis Request
 
-Borrower: {borrower}
-Loan Purpose: {purpose.title()}
-Purchase Price: {price if price else "not provided"}
-Loan Amount: {loan_amt if loan_amt else "not provided"}
-Down Payment: {down_pct + "%" if down_pct else "not provided"}
-Mid FICO: {fico if fico else "not provided"}
-Property Type: {prop_type}
-Occupancy: {occupancy}
-Notes / Additional Context: {notes if notes else "none"}
-Documents uploaded: {len(documents)} file(s){truncation_notice}
-MKB Perfect File category matched: {pf_folder}
+{snapshot_block}
 
-Run the complete 12-section pre-UW analysis, 15-lender ranking, and Perfect File comparison.
-{"For the Perfect File comparison, use the LIVE MKB BENCHMARK below — this is the actual Simpson Team perfect file from Dropbox, not a summary." if pf_content else "No live MKB file found for this loan type — use the embedded benchmark data in your instructions."}"""
+Scenario description (primary source of truth — extract borrower/entity, property address, purpose, requested loan amount or price, target DCR/LTV, property type, entity structure, and anything else notable from this):
+{notes if notes else "none provided — rely on the uploaded documents"}
+
+Run the complete 12-section commercial pre-UW analysis, lender-type fit assessment, and comparable-deal benchmarking.
+{"PSC comparable deals are included below — real recent Financing Quotes/Sizers from PSC's own Dropbox." if psc_comps else "No PSC comparable deals were found for this run — use the embedded commercial benchmarks in your instructions and say so in Section 8."}"""
 
         content.append({"type": "text", "text": entry_text})
 
@@ -1256,32 +1455,17 @@ Run the complete 12-section pre-UW analysis, 15-lender ranking, and Perfect File
                          "note the conflict explicitly rather than silently substituting your own "
                          "number:\n\n" + income_calc_result[:12000])
             })
-        # Inject live MKB Perfect File as additional context
-        if pf_content:
+
+        # Inject live PSC comparable-deal benchmarks
+        if psc_comps:
             content.append({
                 "type": "text",
-                "text": "LIVE MKB PERFECT FILE BENCHMARK — " + pf_folder + ":\n\n" + pf_content
+                "text": ("RECENT PSC COMPARABLE DEALS (from PSC's own Dropbox — recent Financing "
+                         "Quotes / Sizer worksheets, most recent first). These are directional "
+                         "pricing/structure comps only; they may not match this deal's property type "
+                         "or purpose — use judgment about which comps are actually relevant, and say "
+                         "so plainly if none of them are a good match:\n\n" + psc_comps)
             })
-
-        # Inject live MKB guidelines (Senior Analyst/UW prompt + lender overlays)
-        if mkb_guidelines:
-            content.append({
-                "type": "text",
-                "text": "LIVE MKB GUIDELINES — Simpson Team Reference:\n\n" + mkb_guidelines
-            })
-
-        # ── Auto-fetch lender-specific guideline from MKB Guidelines_MD ──
-        lender_folder = detect_lender_folder(f"{notes} {purpose} {prop_type} {occupancy}")
-        if lender_folder:
-            lender_guideline_text = fetch_lender_guideline(lender_folder)
-            if lender_guideline_text:
-                content.insert(0, {"type": "text", "text": (
-                    f"[LENDER GUIDELINES — {lender_folder}]\n\n"
-                    f"Apply the following lender-specific guidelines and overlays throughout your Pre-UW analysis. "
-                    f"Flag any file conditions that conflict with these guidelines. "
-                    f"These take precedence over general agency defaults where they differ.\n\n{lender_guideline_text}"
-                )})
-                print(f"  ~ pre-uw: injected guideline for {lender_folder}")
 
         payload = {
             "model":      ANTHROPIC_MODEL_INCOME,  # use Opus for pre-UW too
@@ -1334,27 +1518,26 @@ Run the complete 12-section pre-UW analysis, 15-lender ranking, and Perfect File
 
 
 # ── /summarize-for-arive route ───────────────────────────────
-ARIVE_SYSTEM = """You are a senior mortgage processor at a wholesale mortgage broker. Output ONLY the Arive note below — no intro, no explanation, nothing before or after.
+ARIVE_SYSTEM = """You are a senior commercial loan processor at Pacific Shore Capital (PSC), a commercial real estate mortgage brokerage. Output ONLY the note below — no intro, no explanation, nothing before or after.
 
 Copy this format EXACTLY. Replace bracketed items with real values. Keep plain text — no markdown, no asterisks, no ## headers.
 
-PRE-UW SUMMARY — [Borrower] | [Product] | [Purpose]
+PRE-UW SUMMARY — [Borrower/Entity] | [Property Type] | [Purpose]
 [MM/DD/YYYY]
 
 SNAPSHOT
-Loan: $[amount] | Price: $[price] | LTV: [%] | FICO: [score]
-Income: $[X]/mo | DTI: [front]/[back] (or Unknown)
-Product: [Conventional/FHA/VA/etc]
-Decision: [APPROVE / REFER / CAUTION] — [one sentence max]
+Loan: $[amount] | Value/Price: $[price] | LTV: [%] | DCR: [x.xx]
+Property: [address, type, units/SF]
+Decision: [ADVANCE / NEEDS MORE INFO / CAUTION] — [one sentence max]
 
-INCOME
-[2-3 sentences. Income type, qualifying amount, method. "Unknown — pending docs" if not provided.]
+INCOME & SIZING
+[2-3 sentences. NOI, cap rate, DCR math and how the loan amount was sized. "Unknown — pending rent roll/T-12" if not provided.]
 
-ASSETS
-[1-2 sentences. Cash to close estimate, reserves, flags. "Unknown — pending docs" if not provided.]
+BORROWER / GUARANTOR
+[1-2 sentences. Entity structure, guarantor net worth/liquidity if known. "Unknown — pending PFS/entity docs" if not provided.]
 
 CREDIT
-[1-2 sentences. FICO, any major derogatory items. "Unverified — credit not pulled" if no report.]
+[1 sentence. Only if a credit report was provided. "Not pulled — not typically required at this stage" if absent.]
 
 RED FLAGS
 1. [flag]
@@ -1374,20 +1557,8 @@ ACTION ITEMS
 3. [action]
 (what processor does next; max 5)
 
-LENDER RANKINGS
-Rank all 15 lenders from best to worst fit for this specific scenario. Be honest — if a lender does not offer the required product or is a poor fit, say so explicitly. Do not pad rankings with generic filler or fabricate capabilities.
-
-Lender panel (always include all 15, ranked by actual fit):
-UWM, PennyMac, REMN, Homebridge, The Loan Store, Cake, Logan, STG/Constellation, Oaktree, Foundation, NexBank, Luxury Mortgage, Change Lending, HomeXpress, Rise Mortgage
-
-Format each line as:
-[rank].  [Lender] — [one honest sentence: why they are the best fit, an acceptable backup, or not suited for this scenario and why]
-
-Ranking guidance by product type:
-- Conventional/Conforming/High-Balance: UWM, PennyMac, REMN, Homebridge, Cake, TLS are the primary options. STG/Constellation is investor-focused, Oaktree is DSCR-focused, NexBank/Luxury/HomeXpress/Change are Non-QM specialists — note this honestly.
-- Non-QM/Bank Statement/DSCR: Oaktree, NexBank, Luxury, HomeXpress, Change, Logan are primary. Note that agency lenders are not competitive.
-- VA: Rise is a VA specialist. UWM and others also do VA.
-- Jumbo: NexBank, Luxury, Foundation, TLS Jumbo, Logan are stronger. Note conforming lenders' limitations.
+LENDER FIT
+Name the lender TYPE(s) that best fit this deal (credit union portfolio lender, community/regional bank, SBA 504/7(a), agency small-balance multifamily, bridge/private capital, life company, CMBS conduit) and why, based on loan size, DCR/LTV, and property type. Only name a specific institution if it appears in the source analysis as an actual precedent or quote — never invent a named lender panel.
 
 STRICT RULES:
 - Output starts with "PRE-UW SUMMARY" — nothing before it
@@ -1395,9 +1566,8 @@ STRICT RULES:
 - Dates: MM/DD/YYYY
 - Dollars: $X,XXX format
 - Unknown values: write "Unknown — pending docs"
-- Do NOT include Perfect File comparison
 - Do NOT repeat information across sections
-- Rankings must reflect actual product fit — honesty over flattery
+- Never fabricate a specific lender name that isn't already in the source analysis
 """
 
 @app.route("/summarize-for-arive", methods=["POST"])
@@ -1765,8 +1935,8 @@ def generate_preuw_pdf():
     today  = _dt.date.today().strftime("%B %d, %Y")
     banner = Table([
         [Paragraph("PRE-UNDERWRITING ANALYSIS", PS["banner"])],
-        [Paragraph(f"{borrower}  |  C2 Financial Corporation — Simpson Team", PS["subbanner"])],
-        [Paragraph(f"Prepared by Mark Luanio  |  {today}", PS["subbanner"])],
+        [Paragraph(f"{borrower}  |  Pacific Shore Capital", PS["subbanner"])],
+        [Paragraph(f"{today}", PS["subbanner"])],
     ], colWidths=[_PW])
     banner.setStyle(TableStyle([
         ("BACKGROUND",(0,0),(-1,-1),_NAVY),
@@ -1782,8 +1952,9 @@ def generate_preuw_pdf():
         canvas.setFont("Helvetica", 7)
         canvas.setFillColor(_GRAY_DK)
         canvas.drawCentredString(letter[0]/2, 0.4*inch,
-            f"C2 Financial — Simpson Team  |  Mark Luanio  |  mark@simpson-team.com  |  "
-            f"(619) 302-2020  |  CONFIDENTIAL — Internal Use Only  |  Page {doc.page}")
+            f"Pacific Shore Capital  |  5920 Friars Road, Suite 101, San Diego, CA 92108  |  "
+            f"pacificshorecapital.com  |  NMLS #1398439 | DRE #02242923  |  "
+            f"CONFIDENTIAL — Internal Use Only  |  Page {doc.page}")
         canvas.restoreState()
 
     doc.build(story, onFirstPage=_footer, onLaterPages=_footer)

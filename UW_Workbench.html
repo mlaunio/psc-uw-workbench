@@ -510,14 +510,14 @@
     <div class="card">
       <div class="section-eyebrow">Scenario</div>
       <div><label class="field-label">Describe the scenario</label>
-        <textarea id="pu-notes" rows="4" placeholder="e.g. Martinez, Oscar — VA purchase, $650k price, $585k loan, 720 FICO, primary SFR, active duty DFAS income. Include borrower name, purpose, price/loan, FICO, property type, occupancy, and anything notable." autocomplete="off" style="width:100%;box-sizing:border-box;padding:10px 12px;font-size:13px;line-height:1.5;border:1px solid var(--line,#d8dee9);border-radius:8px;font-family:inherit;resize:vertical;"></textarea>
-        <div style="font-size:11px;color:#8a93a6;margin-top:4px;line-height:1.45;">Free-form. The analyzer reads borrower, purpose, price/loan, FICO, property type, and occupancy from your description. If you already ran the Income Calculator for this borrower, its result is used for the income section.</div>
+        <textarea id="pu-notes" rows="4" placeholder="e.g. Lepe, Voltaire — refinance, 930 B St San Diego, 8-unit multifamily, $1,750,000 loan request, target DCR 1.25, borrower entity LLC. Include borrower/entity name, purpose, property type/address, requested amount, target DCR/LTV, and anything notable." autocomplete="off" style="width:100%;box-sizing:border-box;padding:10px 12px;font-size:13px;line-height:1.5;border:1px solid var(--line,#d8dee9);border-radius:8px;font-family:inherit;resize:vertical;"></textarea>
+        <div style="font-size:11px;color:#8a93a6;margin-top:4px;line-height:1.45;">Free-form. The analyzer reads borrower/entity, purpose, property type/address, requested amount, and DCR/LTV target from your description. If you already ran the Income Calculator for this borrower, its result is used for the income section.</div>
       </div>
     </div>
     <div class="card">
       <div class="section-eyebrow">Upload Loan Documents (optional)</div>
-      <div class="dropzone" id="pu-drop"><div class="big">Drop loan docs here</div><div class="small">Paystubs · 1003 · Credit report · Bank statements · Tax returns · Notes (.txt) · Images — any combination</div></div>
-      <input type="file" id="pu-fileInput" accept="application/pdf,.txt,.text,text/plain,image/jpeg,image/png,image/gif,image/webp" multiple hidden>
+      <div class="dropzone" id="pu-drop"><div class="big">Drop loan docs here</div><div class="small">Sizer · Financing Quote · Rent Roll/T-12 · PFS · Entity Docs · Tax Returns · Credit Report · Notes (.txt) · Images — any combination</div></div>
+      <input type="file" id="pu-fileInput" accept=".pdf,.xlsx,.xlsm,.xls,.docx,.doc,.txt,.text,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,text/plain,image/jpeg,image/png,image/gif,image/webp" multiple hidden>
       <div id="pu-queue" class="queue" style="margin-top:12px;"></div>
       <div class="actions" style="margin-top:14px;">
         <button class="btn btn-primary" id="pu-analyzeBtn">Run Pre-UW Analysis</button>
@@ -853,7 +853,8 @@ saveBtn.addEventListener('click', async () => {
   drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('drag');addPuFiles(e.dataTransfer.files);});
   fileInput.addEventListener('change',e=>{addPuFiles(e.target.files);fileInput.value='';});
 
-  function addPuFiles(list){for(const f of list){const n=f.name.toLowerCase();const ok=n.endsWith('.pdf')||n.endsWith('.txt')||n.endsWith('.text')||f.type.startsWith('image/');if(!ok)continue;puFiles.push({id:++puUid,file:f});}renderQueue();}
+  const PU_FILE_EXTS=['.pdf','.xlsx','.xlsm','.xls','.docx','.doc','.txt','.text'];
+  function addPuFiles(list){for(const f of list){const n=f.name.toLowerCase();const ok=PU_FILE_EXTS.some(ext=>n.endsWith(ext))||f.type.startsWith('image/');if(!ok)continue;puFiles.push({id:++puUid,file:f});}renderQueue();}
   function removeFile(id){puFiles=puFiles.filter(f=>f.id!==id);renderQueue();}
   function renderQueue(){
     queueEl.innerHTML='';
@@ -879,7 +880,7 @@ saveBtn.addEventListener('click', async () => {
     const borrower = borrowerMatch ? borrowerMatch[1].trim() : 'Borrower';
     const purpose='', price='', loanamt='', downpct='', fico='', proptype='', occupancy='';
     analyzeBtn.disabled=true;logEl.innerHTML='';logEl.style.display='block';resultWrap.style.display='none';
-    puLog(`Analyzing ${borrower} — ${purpose} ${proptype} ${occupancy}…`,'dim');
+    puLog(`Analyzing ${borrower}…`,'dim');
     const docs=[];
     for(const f of puFiles){
       try{
