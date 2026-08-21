@@ -453,11 +453,28 @@
       <div class="section-eyebrow">Borrower & Destination</div>
       <div class="row">
         <div>
-          <label class="field-label">Borrower (Last, First)</label>
+          <label class="field-label">Save as</label>
+          <div style="display:flex;gap:8px;">
+            <button id="modeClient" data-mode="client"
+              style="flex:1;padding:10px 12px;border-radius:8px;border:1.5px solid var(--green-border);background:var(--green-light);text-align:left;font-family:inherit;cursor:pointer;">
+              <div style="font-size:13px;font-weight:700;color:var(--green-deep);">Client</div>
+              <div style="font-size:10.5px;color:#5a6d85;">Confirmed client — full folder structure</div>
+            </button>
+            <button id="modeLead" data-mode="lead"
+              style="flex:1;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#fbfcfc;text-align:left;font-family:inherit;cursor:pointer;">
+              <div style="font-size:13px;font-weight:700;color:var(--green-deep);">Lead / Financing Quote</div>
+              <div style="font-size:10.5px;color:#5a6d85;">Quote-stage — requester may not be the buyer</div>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <div>
+          <label class="field-label" id="borrowerLabel">Borrower (Last, First)</label>
           <input type="text" id="borrower" placeholder="e.g. Martinez, Oscar" autocomplete="off">
         </div>
       </div>
-      <div style="font-size:11px;color:#8a93a6;margin-top:6px;line-height:1.45;">Each file is read by AI and routed automatically to the right property folder (or + Financials for borrower-level docs like tax returns, ID, and credit reports) under this borrower.</div>
+      <div id="modeHint" style="font-size:11px;color:#8a93a6;margin-top:6px;line-height:1.45;">Each file is read by AI and routed automatically to the right property folder (or + Financials for borrower-level docs like tax returns, ID, and credit reports) under this borrower.</div>
 
       <label class="field-label" style="margin-top:16px;">Dropbox Account</label>
       <div style="padding:10px 14px;background:var(--green-light);border:1.5px solid var(--green-border);border-radius:9px;display:flex;align-items:center;gap:10px;">
@@ -651,6 +668,36 @@ document.querySelectorAll('.acct-btn').forEach(b => {
   });
 });
 
+// ---------- client / lead mode toggle ----------
+let saveMode = 'client';
+function updateModeUI() {
+  const mc = document.getElementById('modeClient');
+  const ml = document.getElementById('modeLead');
+  const borrowerLabel = document.getElementById('borrowerLabel');
+  const borrowerInput = document.getElementById('borrower');
+  const hint = document.getElementById('modeHint');
+  if (!mc || !ml) return;
+  if (saveMode === 'client') {
+    mc.style.border = '1.5px solid var(--green-border)'; mc.style.background = 'var(--green-light)';
+    ml.style.border = '1px solid var(--line)'; ml.style.background = '#fbfcfc';
+    borrowerLabel.textContent = 'Borrower (Last, First)';
+    borrowerInput.placeholder = 'e.g. Martinez, Oscar';
+    hint.textContent = 'Each file is read by AI and routed automatically to the right property folder (or + Financials for borrower-level docs like tax returns, ID, and credit reports) under this borrower.';
+  } else {
+    ml.style.border = '1.5px solid var(--green-border)'; ml.style.background = 'var(--green-light)';
+    mc.style.border = '1px solid var(--line)'; mc.style.background = '#fbfcfc';
+    borrowerLabel.textContent = 'Referring Partner or Prospect (Last, First)';
+    borrowerInput.placeholder = 'e.g. Jabre, Emil';
+    hint.textContent = 'Quote-stage save — files go flat under Financing Quotes/<name>/<property address>, since the requester may not be the eventual buyer.';
+  }
+}
+document.addEventListener('DOMContentLoaded', function() {
+  const mc = document.getElementById('modeClient');
+  const ml = document.getElementById('modeLead');
+  if (mc) mc.addEventListener('click', () => { saveMode = 'client'; updateModeUI(); });
+  if (ml) ml.addEventListener('click', () => { saveMode = 'lead'; updateModeUI(); });
+});
+
 // ---------- server ping ----------
 async function pingServer() {
   const dot = document.getElementById('serverDot');
@@ -739,14 +786,15 @@ function logLine(text, cls = '') {
 // ---------- save all ----------
 saveBtn.addEventListener('click', async () => {
   const borrower = document.getElementById('borrower').value.trim();
-  if (!borrower) { alert('Enter the borrower name (Last, First) first.'); return; }
+  const nameKind = saveMode === 'lead' ? 'the referring partner / prospect name' : 'the borrower name (Last, First)';
+  if (!borrower) { alert(`Enter ${nameKind} first.`); return; }
 
   const toSave = files.filter(f => f.status === 'queued' || f.status === 'error');
   if (!toSave.length) { alert('Nothing queued to save.'); return; }
 
   saveBtn.disabled = true;
   logEl.innerHTML = ''; logEl.style.display = 'block';
-  logLine(`Borrower: ${borrower}  ·  Account: ${account.toUpperCase()}`, 'dim');
+  logLine(`${saveMode === 'lead' ? 'Lead' : 'Borrower'}: ${borrower}  ·  Account: ${account.toUpperCase()}  ·  Mode: ${saveMode}`, 'dim');
 
   logLine(`Saving ${toSave.length} file(s)…`, 'dim');
 
@@ -759,7 +807,7 @@ saveBtn.addEventListener('click', async () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          borrower, account,
+          borrower, account, mode: saveMode,
           filename: f.file.name, base64: b64
         })
       });
