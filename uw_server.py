@@ -970,6 +970,10 @@ def label_and_save():
         borrower   = (body.get("borrower") or "").strip()
         account    = (body.get("account") or "team").strip().lower()
         mode       = (body.get("mode") or "client").strip().lower()   # "client" | "lead"
+        # "client"  — categorize into Lender Forms / Property Info / Escrow, Title, Insurance
+        # "quote"   — flat into the property address folder, no category subfolder
+        # (only meaningful in "client" mode — "lead" mode is already always flat)
+        upload_purpose = (body.get("upload_purpose") or "client").strip().lower()
         filename   = (body.get("filename") or "document.pdf").strip()
         b64        = body.get("base64") or ""
 
@@ -1035,7 +1039,14 @@ def label_and_save():
             # Address structure per PSC's naming convention.
             if property_address:
                 property_folder = dbx_resolve_property_folder(token, f"{base}/{borrower}", property_address)
-                if category == "Lender Forms":
+                if upload_purpose == "quote":
+                    # Financing-quote support docs — flat into the property
+                    # folder itself, no Lender Forms / Property Info / Escrow
+                    # split. Borrower-level docs (PFS, bank statements, tax
+                    # returns — no property_address detected) are unaffected
+                    # and still route to + Financials / + Entity Docs below.
+                    dest_dir = f"{base}/{borrower}/{property_folder}"
+                elif category == "Lender Forms":
                     dest_dir = f"{base}/{borrower}/{property_folder}/Lender Forms/{form_status or 'Unsigned'}"
                 else:
                     dest_dir = f"{base}/{borrower}/{property_folder}/{category}"
