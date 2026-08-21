@@ -706,7 +706,7 @@ function updateModeUI() {
     mc.style.border = '1px solid var(--line)'; mc.style.background = '#fbfcfc';
     borrowerLabel.textContent = 'Referring Partner or Prospect (Last, First)';
     borrowerInput.placeholder = 'e.g. Jabre, Emil';
-    hint.textContent = 'Quote-stage save — files go flat under Financing Quotes/<name>/<property address>, since the requester may not be the eventual buyer.';
+    hint.textContent = 'Quote-stage save — files go flat under + Financing Quotes/<name>/<property address>, since the requester may not be the eventual buyer.';
     // Lead mode is already always flat — the Client/Quote toggle only applies to Client mode.
     if (purposeRow) purposeRow.style.display = 'none';
   }

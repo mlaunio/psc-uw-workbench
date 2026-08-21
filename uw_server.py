@@ -472,7 +472,7 @@ def dropbox_token(account):
 #   Clients/<Borrower>/<Property Address>/Property Info/<file>
 #   Clients/<Borrower>/<Property Address>/Escrow, Title, Insurance/<file>
 # — plus a separate lead/quote-stage path for prospects who aren't clients yet:
-#   Clients/Financing Quotes/<Referring Partner or Prospect>/<Property Address>/<file>
+#   Clients/+ Financing Quotes/<Referring Partner or Prospect>/<Property Address>/<file>
 #   (flat — no category split — since the quote requester isn't necessarily the buyer)
 PROPERTY_SUBFOLDERS = ["Lender Forms", "Property Info", "Escrow, Title, Insurance"]
 DEFAULT_PROPERTY_SUBFOLDER = "Property Info"
@@ -480,7 +480,7 @@ LENDER_FORMS_SUBFOLDERS = ["Signed", "Unsigned"]
 FINANCIALS_FOLDER = "+ Financials"         # borrower-level docs not tied to one property
 FINANCIALS_BUCKETS = ["Bank Statements", "Tax Returns"]
 ENTITY_DOCS_FOLDER = "+ Entity Docs"       # borrower-level, sibling to + Financials
-LEADS_ROOT = "Financing Quotes"            # Clients/Financing Quotes/<name>/<property>/<file>
+LEADS_ROOT = "+ Financing Quotes"          # Clients/+ Financing Quotes/<name>/<property>/<file>
 
 # Stacked Files accepts PDFs plus the Excel/Word formats real client folders
 # are full of (Sizers, financing quotes, P&Ls). Files always save under their
