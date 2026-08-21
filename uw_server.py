@@ -482,6 +482,11 @@ FINANCIALS_BUCKETS = ["Bank Statements", "Tax Returns"]
 ENTITY_DOCS_FOLDER = "+ Entity Docs"       # borrower-level, sibling to + Financials
 LEADS_ROOT = "Financing Quotes"            # Clients/Financing Quotes/<name>/<property>/<file>
 
+# Stacked Files accepts PDFs plus the Excel/Word formats real client folders
+# are full of (Sizers, financing quotes, P&Ls). Files always save under their
+# own original extension — never forced to .pdf.
+ALLOWED_UPLOAD_EXTS = {".pdf", ".xlsx", ".xlsm", ".xls", ".docx", ".doc"}
+
 # ── PDF: slice + rotation fix ────────────────────────────────
 def normalize_pdf_for_analysis(pdf_bytes, max_pages=3):
     try:
@@ -637,24 +642,18 @@ def _normalize_address(s):
 
 # ── Filename fallback ────────────────────────────────────────
 def parse_filename_fallback(filename):
-    name = os.path.splitext(os.path.basename(filename))[0] + ".pdf"
-    return {"doc_type": "unknown", "file_name": name, "property_address": "",
+    return {"doc_type": "unknown", "file_name": os.path.basename(filename), "property_address": "",
             "category": "", "form_status": "", "financials_bucket": ""}
 
 # ── Claude label call ────────────────────────────────────────
-def call_claude_label(b64_small, original_filename):
+def _call_claude_label_content(content_blocks):
     if not ANTHROPIC_API_KEY or ANTHROPIC_API_KEY.startswith("YOUR_"):
         raise RuntimeError("ANTHROPIC_API_KEY not set in config.txt")
     payload = {
         "model": ANTHROPIC_MODEL,
         "max_tokens": 400,
         "system": LABEL_SYSTEM,
-        "messages": [{"role": "user", "content": [
-            {"type": "document",
-             "source": {"type": "base64", "media_type": "application/pdf", "data": b64_small}},
-            {"type": "text",
-             "text": f"Original filename: {original_filename}\nIdentify and return the JSON object only."},
-        ]}],
+        "messages": [{"role": "user", "content": content_blocks}],
     }
     r = requests.post(
         "https://api.anthropic.com/v1/messages",
@@ -666,6 +665,59 @@ def call_claude_label(b64_small, original_filename):
     r.raise_for_status()
     text = "".join(b.get("text","") for b in r.json().get("content",[]) if b.get("type")=="text")
     return json.loads(text.replace("```json","").replace("```","").strip())
+
+def call_claude_label(b64_small, original_filename):
+    """PDFs — Claude reads the actual page images."""
+    return _call_claude_label_content([
+        {"type": "document",
+         "source": {"type": "base64", "media_type": "application/pdf", "data": b64_small}},
+        {"type": "text",
+         "text": f"Original filename: {original_filename}\nIdentify and return the JSON object only."},
+    ])
+
+def call_claude_label_text(extracted_text, original_filename):
+    """Excel/Word — Claude reads extracted text/cell content instead of page images."""
+    if not (extracted_text or "").strip():
+        raise RuntimeError("no extractable text")
+    return _call_claude_label_content([
+        {"type": "text",
+         "text": f"Original filename: {original_filename}\n\nExtracted document content:\n{extracted_text[:12000]}\n\nIdentify and return the JSON object only."},
+    ])
+
+# ── Excel / Word text extraction ──────────────────────────────
+def extract_xlsx_text(file_bytes, max_sheets=3, max_rows=60, max_cols=25):
+    try:
+        wb = load_workbook(io.BytesIO(file_bytes), data_only=True, read_only=True)
+        parts = []
+        for ws in wb.worksheets[:max_sheets]:
+            parts.append(f"=== Sheet: {ws.title} ===")
+            for r_idx, row in enumerate(ws.iter_rows(max_row=max_rows, max_col=max_cols, values_only=True)):
+                if r_idx >= max_rows:
+                    break
+                cells = ["" if c is None else str(c) for c in row]
+                while cells and cells[-1] == "":
+                    cells.pop()
+                if cells:
+                    parts.append(" | ".join(cells))
+        return "\n".join(parts)
+    except Exception as e:
+        print(f"  ~ xlsx text extract failed: {e}")
+        return ""
+
+def extract_docx_text(file_bytes, max_paragraphs=200, max_table_rows=30):
+    try:
+        from docx import Document as DocxDocument
+        doc = DocxDocument(io.BytesIO(file_bytes))
+        parts = [p.text for p in doc.paragraphs if p.text.strip()][:max_paragraphs]
+        for table in doc.tables[:5]:
+            for row in table.rows[:max_table_rows]:
+                cells = [c.text.strip() for c in row.cells]
+                if any(cells):
+                    parts.append(" | ".join(cells))
+        return "\n".join(parts)
+    except Exception as e:
+        print(f"  ~ docx text extract failed: {e}")
+        return ""
 
 # ── Dropbox helpers ──────────────────────────────────────────
 # NOTE: Without a Dropbox-API-Path-Root header, the raw HTTP API resolves
@@ -924,23 +976,37 @@ def label_and_save():
         if not borrower: return jsonify({"error": "borrower is required"}), 400
         if not b64:      return jsonify({"error": "base64 file is required"}), 400
 
+        ext = os.path.splitext(filename)[1].lower()
+        if ext not in ALLOWED_UPLOAD_EXTS:
+            return jsonify({"error": f"unsupported file type '{ext}' — allowed: {', '.join(sorted(ALLOWED_UPLOAD_EXTS))}"}), 400
+
         token = dropbox_token(account)
         base  = DROPBOX_BASE.get(account)
         if not base:  return jsonify({"error": f"unknown account '{account}'"}), 400
         if not token: return jsonify({"error": f"Dropbox token for '{account}' not set in config.txt"}), 400
 
-        pdf_bytes = base64.b64decode(b64)
+        file_bytes = base64.b64decode(b64)
 
         try:
-            small = normalize_pdf_for_analysis(pdf_bytes, max_pages=3)
-            label = call_claude_label(small, filename)
+            if ext == ".pdf":
+                small = normalize_pdf_for_analysis(file_bytes, max_pages=3)
+                label = call_claude_label(small, filename)
+            elif ext in (".xlsx", ".xlsm", ".xls"):
+                label = call_claude_label_text(extract_xlsx_text(file_bytes), filename)
+            elif ext == ".docx":
+                label = call_claude_label_text(extract_docx_text(file_bytes), filename)
+            else:
+                # .doc (legacy binary Word) — no reliable text extraction available;
+                # file still saves, just routed/named from the filename alone.
+                raise RuntimeError(f"no text extraction available for {ext}")
         except Exception as e:
             print(f"  ~ Claude label failed ({e}); using filename fallback")
             label = parse_filename_fallback(filename)
 
+        # Keep the file's own extension no matter what Claude names it —
+        # never force a .pdf name onto an Excel/Word file or vice versa.
         file_name = (label.get("file_name") or filename).strip()
-        if not file_name.lower().endswith(".pdf"):
-            file_name += ".pdf"
+        file_name = os.path.splitext(file_name)[0] + ext
         for ch in '/\\:*?"<>|':
             file_name = file_name.replace(ch, "-")
 
@@ -986,7 +1052,7 @@ def label_and_save():
             dbx_ensure_folder_path(token, dest_dir)
 
         dest       = f"{dest_dir}/{file_name}"
-        final_path = dbx_upload(token, dest, pdf_bytes)
+        final_path = dbx_upload(token, dest, file_bytes)
 
         print(f"  OK {filename} -> [{routed_label}] {os.path.basename(final_path)}")
 

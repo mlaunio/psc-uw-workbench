@@ -417,7 +417,7 @@
     <button class="launch-card" onclick="enterTool('stacked')">
       <div class="launch-num">01</div>
       <div class="launch-name">Stacked Files</div>
-      <div class="launch-desc">Drop loan documents — AI reads each PDF, names it, and files it under the right property (or + Financials) in the client's Dropbox folder.</div>
+      <div class="launch-desc">Drop loan documents (PDF, Excel, or Word) — AI reads each one, names it, and files it under the right property (or + Financials) in the client's Dropbox folder.</div>
     </button>
     <button class="launch-card" onclick="enterTool('preuw')">
       <div class="launch-num">02</div>
@@ -489,10 +489,10 @@
     <div class="card">
       <div class="section-eyebrow">Stack Files</div>
       <div class="dropzone" id="drop">
-        <div class="big">Drop PDFs here</div>
-        <div class="small">or click to browse · each file is auto-named and routed to its property folder (or + Financials)</div>
+        <div class="big">Drop PDFs, Excel, or Word files here</div>
+        <div class="small">or click to browse · each file is auto-named and routed to its property folder (or + Financials) — saved in its original format</div>
       </div>
-      <input type="file" id="fileInput" accept="application/pdf" multiple hidden>
+      <input type="file" id="fileInput" accept=".pdf,.xlsx,.xlsm,.xls,.docx,.doc,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword" multiple hidden>
 
       <div class="queue" id="queue"></div>
 
@@ -733,9 +733,11 @@ drop.addEventListener('drop', e => {
 });
 fileInput.addEventListener('change', e => { addFiles(e.target.files); fileInput.value = ''; });
 
+const STACK_FILE_EXTS = ['.pdf', '.xlsx', '.xlsm', '.xls', '.docx', '.doc'];
 function addFiles(list) {
   for (const f of list) {
-    if (f.type !== 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf')) continue;
+    const n = f.name.toLowerCase();
+    if (!STACK_FILE_EXTS.some(ext => n.endsWith(ext))) continue;
     files.push({ id: ++uid, file: f, status: 'queued' });
   }
   render();
