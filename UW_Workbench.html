@@ -400,6 +400,29 @@
     .launcher { grid-template-columns: 1fr; }
     .wrap { padding: 24px 18px 70px; }
   }
+
+  /* ── Lender Reference ── */
+  .lr-item { display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:8px;cursor:pointer;transition:background .12s; }
+  .lr-item:hover { background:var(--gold-light); }
+  .lr-item.active { background:var(--gold-light); }
+  .lr-item.active .lr-name { color:var(--gold-deep);font-weight:600; }
+  .lr-dot { width:7px;height:7px;border-radius:50%;flex-shrink:0; }
+  .lr-name { font-size:12.5px;color:var(--ink);flex:1; }
+  .lr-group { margin-bottom:4px; }
+  .lr-chip { font-size:11.5px;padding:5px 12px;border-radius:20px;border:0.5px solid var(--gold-border);background:var(--gold-light);color:var(--gold-deep);font-weight:600;cursor:pointer;font-family:inherit;transition:all .12s;white-space:nowrap; }
+  .lr-chip:hover { background:var(--gold-border); }
+  .lr-typing { display:flex;align-items:center;gap:4px;padding:10px 14px;background:var(--panel);border:0.5px solid var(--line);border-radius:14px 14px 14px 3px;width:fit-content; }
+  .lr-typing span { width:6px;height:6px;border-radius:50%;background:var(--gold);animation:lrbounce .9s infinite; }
+  .lr-typing span:nth-child(2) { animation-delay:.15s; }
+  .lr-typing span:nth-child(3) { animation-delay:.3s; }
+  @keyframes lrbounce { 0%,80%,100%{transform:translateY(0);opacity:.4}40%{transform:translateY(-5px);opacity:1} }
+  #lr-chat .lr-bu { max-width:82%;padding:10px 14px;font-size:13px;line-height:1.6;border-radius:14px; }
+  #lr-chat .lr-bu-user { background:var(--char);color:#fff;border-radius:14px 14px 3px 14px; }
+  #lr-chat .lr-bu-ai { background:var(--panel);border:0.5px solid var(--line);color:var(--ink);border-radius:14px 14px 14px 3px; }
+  #lr-chat .lr-bu-ai table { width:100%;border-collapse:collapse;font-size:12px;margin:8px 0; }
+  #lr-chat .lr-bu-ai th { background:var(--gold-light);color:var(--gold-deep);padding:5px 9px;text-align:left;font-weight:600;border-bottom:0.5px solid var(--gold-border); }
+  #lr-chat .lr-bu-ai td { padding:5px 9px;border-bottom:0.5px solid var(--line);vertical-align:top; }
+  #lr-chat .lr-bu-ai tr:last-child td { border-bottom:none; }
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
 </head>
@@ -424,6 +447,11 @@
       <div class="launch-name">Pre-UW Analyzer</div>
       <div class="launch-desc">Describe the deal or upload docs — get a full 12-section pre-underwriting analysis with red flags and conditions.</div>
     </button>
+    <button class="launch-card" onclick="enterTool('lenderref')">
+      <div class="launch-num">03</div>
+      <div class="launch-name">Lender Reference</div>
+      <div class="launch-desc">Ask anything about PSC's top 20 commercial lenders — fees, loss payee, contacts, submission requirements, and insurance. Powered by the PSC Lender Reference database.</div>
+    </button>
   </div>
 
   <div class="home-foot">
@@ -443,6 +471,7 @@
   <div class="tabs">
     <button class="tab active" data-tab="stacked">Stacked Files</button>
     <button class="tab" data-tab="preuw">Pre-UW Analyzer</button>
+    <button class="tab" data-tab="lenderref">Lender Reference</button>
   </div>
 
 <div class="wrap">
@@ -558,14 +587,135 @@
     <div class="log" id="pu-log"></div>
   </div>
 
+
+  <!-- ============ LENDER REFERENCE ============ -->
+  <div class="panel" id="panel-lenderref" style="padding:0;margin:0;">
+    <div style="display:grid;grid-template-columns:260px 1fr;height:calc(100vh - 54px);overflow:hidden;border-top:0.5px solid var(--line);">
+
+      <!-- Sidebar -->
+      <div style="background:var(--panel);border-right:0.5px solid var(--line);display:flex;flex-direction:column;overflow:hidden;">
+        <div style="padding:18px 14px 12px;border-bottom:0.5px solid var(--line);">
+          <div style="display:flex;align-items:center;gap:9px;margin-bottom:13px;">
+            <div style="width:30px;height:30px;background:var(--char);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--gold);letter-spacing:.04em;flex-shrink:0;">PSC</div>
+            <div>
+              <div style="font-size:13px;font-weight:600;color:var(--ink);">Lender Reference</div>
+              <div style="font-size:10px;color:var(--ink-soft);letter-spacing:.06em;text-transform:uppercase;">Commercial · Top 20</div>
+            </div>
+          </div>
+          <div style="position:relative;">
+            <input type="text" id="lr-search" placeholder="Search lenders…" oninput="lrFilter(this.value)" style="width:100%;padding:7px 10px 7px 28px;border:1.5px solid var(--line);border-radius:8px;font-size:12.5px;font-family:inherit;background:#FCFCFA;color:var(--ink);box-sizing:border-box;">
+            <svg style="position:absolute;left:9px;top:50%;transform:translateY(-50%);width:13px;height:13px;stroke:var(--ink-muted);stroke-width:2;fill:none;" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+          </div>
+        </div>
+
+        <div id="lr-list" style="flex:1;overflow-y:auto;padding:8px;">
+          <!-- MF Perm -->
+          <div class="lr-group">
+            <div style="font-size:10px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-muted);padding:6px 8px 3px;">MF Perm</div>
+            <div class="lr-item active" onclick="lrSelect(this,'Chase Bank','MF Perm','Chris Wright · christopher.wright@chase.com · 858-490-3221','No origination · No appraisal · 12.5 bps processing (min $2,000) · ~$350 misc (recording, UCC, wire)','JPMorgan Chase Bank, N.A. and its successors and assign · P.O. Box 9110, Coppell TX 75019-9110',true)"><div class="lr-dot" style="background:#3D7A50;"></div><span class="lr-name">Chase Bank</span><span style="font-size:10px;color:#3D7A50;background:#EDF7F0;padding:2px 6px;border-radius:4px;">✓</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Financial Partners CU','MF Perm','TBD — pending rep outreach','0% origination · 0.25% prepay buyout fee','TBD',false)"><div class="lr-dot" style="background:var(--gold);"></div><span class="lr-name">Financial Partners CU</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'American First CU','MF Perm','TBD — pending rep outreach','$0 loan fee · $850 doc fee · $500 processing','TBD',false)"><div class="lr-dot" style="background:var(--gold);"></div><span class="lr-name">American First CU</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'First Citizens Bank','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">First Citizens Bank</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Mission Federal CU','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Mission Federal CU</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Malaga Bank','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Malaga Bank</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Mechanics Bank','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Mechanics Bank</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Altura CU','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Altura CU</span></div>
+          </div>
+          <!-- Bridge -->
+          <div class="lr-group">
+            <div style="font-size:10px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-muted);padding:6px 8px 3px;">Bridge</div>
+            <div class="lr-item" onclick="lrSelect(this,'Axos Bank','Bridge','Fred Ornelas · fornelas@axosbank.com · 310-874-8184','$12,000–$15,000 flat (includes appraisal + E&amp;T)','Axos Bank, ISAOA/ATIMA · P.O. Box 5804, Troy MI 48007-5804 (bridge/construction)',true)"><div class="lr-dot" style="background:#3D7A50;"></div><span class="lr-name">Axos Bank</span><span style="font-size:10px;color:#3D7A50;background:#EDF7F0;padding:2px 6px;border-radius:4px;">✓</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Balboa Thrift','Bridge','TBD — pending rep outreach','1% origination + $895 · 3rd party costs · E&amp;T','TBD',false)"><div class="lr-dot" style="background:var(--gold);"></div><span class="lr-name">Balboa Thrift</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Pact Capital','Bridge','TBD — pending rep outreach','1% Farm / 1.5% Bridge · E&amp;T','TBD',false)"><div class="lr-dot" style="background:var(--gold);"></div><span class="lr-name">Pact Capital</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Parker Kline','Bridge','TBD — pending rep outreach','1.50% + $3,500 legal','TBD',false)"><div class="lr-dot" style="background:var(--gold);"></div><span class="lr-name">Parker Kline</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Mega Bank','Bridge','TBD — pending rep outreach','0.50%–0.75% · 3rd party costs · E&amp;T','TBD',false)"><div class="lr-dot" style="background:var(--gold);"></div><span class="lr-name">Mega Bank</span></div>
+          </div>
+          <!-- Commercial -->
+          <div class="lr-group">
+            <div style="font-size:10px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-muted);padding:6px 8px 3px;">Commercial</div>
+            <div class="lr-item" onclick="lrSelect(this,'North Island FCU','Commercial','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">North Island FCU</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Logix','Commercial','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Logix</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Community Valley Bank','Commercial','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Community Valley Bank</span></div>
+          </div>
+          <!-- Owner-User -->
+          <div class="lr-group">
+            <div style="font-size:10px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-muted);padding:6px 8px 3px;">Owner-User</div>
+            <div class="lr-item" onclick="lrSelect(this,'City National Bank','Owner-User','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">City National Bank</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Wells Fargo','Owner-User','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Wells Fargo</span></div>
+          </div>
+        </div>
+
+        <div style="padding:10px 12px;border-top:0.5px solid var(--line);display:flex;align-items:center;gap:7px;">
+          <div style="width:6px;height:6px;border-radius:50%;background:#3D7A50;flex-shrink:0;box-shadow:0 0 5px rgba(61,122,80,.5);"></div>
+          <span style="font-size:11px;color:var(--ink-soft);flex:1;">2 confirmed · 13 pending</span>
+          <button onclick="lrRefresh()" style="font-size:11px;color:var(--gold-deep);font-weight:600;background:none;border:none;cursor:pointer;padding:2px 6px;border-radius:5px;font-family:inherit;">↻ Sync</button>
+        </div>
+      </div>
+
+      <!-- Main panel -->
+      <div style="display:flex;flex-direction:column;background:var(--bg);overflow:hidden;">
+
+        <!-- Header -->
+        <div style="background:var(--panel);border-bottom:0.5px solid var(--line);padding:13px 18px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span id="lr-active-name" style="font-size:14px;font-weight:600;color:var(--ink);">Chase Bank</span>
+            <span id="lr-active-cat" style="font-size:11px;color:var(--gold-deep);background:var(--gold-light);border:0.5px solid var(--gold-border);padding:3px 9px;border-radius:6px;font-weight:600;">MF Perm</span>
+          </div>
+          <span id="lr-confirm-badge" style="font-size:11px;color:#3D7A50;background:#EDF7F0;border:0.5px solid #B8DEC4;padding:3px 10px;border-radius:6px;font-weight:600;">✓ Confirmed</span>
+        </div>
+
+        <!-- Info cards -->
+        <div style="background:var(--panel);border-bottom:0.5px solid var(--line);padding:12px 16px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px;flex-shrink:0;">
+          <div style="background:#FCFCFA;border:0.5px solid var(--line);border-radius:10px;padding:10px 12px;">
+            <div style="font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-muted);margin-bottom:5px;font-weight:600;">Contact</div>
+            <div id="lr-info-contact" style="font-size:12px;color:#3D7A50;font-weight:500;line-height:1.4;">Chris Wright · christopher.wright@chase.com · 858-490-3221</div>
+          </div>
+          <div style="background:#FCFCFA;border:0.5px solid var(--line);border-radius:10px;padding:10px 12px;">
+            <div style="font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-muted);margin-bottom:5px;font-weight:600;">Lender Fees</div>
+            <div id="lr-info-fees" style="font-size:12px;color:#3D7A50;font-weight:500;line-height:1.4;">No origination · No appraisal · 12.5 bps processing (min $2,000) · ~$350 misc</div>
+          </div>
+          <div style="background:#FCFCFA;border:0.5px solid var(--line);border-radius:10px;padding:10px 12px;">
+            <div style="font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-muted);margin-bottom:5px;font-weight:600;">Loss Payee</div>
+            <div id="lr-info-losspayee" style="font-size:12px;color:#3D7A50;font-weight:500;line-height:1.4;">JPMorgan Chase Bank, N.A. and its successors and assign · P.O. Box 9110, Coppell TX 75019-9110</div>
+          </div>
+        </div>
+
+        <!-- Chat -->
+        <div id="lr-chat" style="flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px;">
+          <div style="display:flex;justify-content:flex-start;">
+            <div style="max-width:82%;padding:10px 14px;font-size:13px;line-height:1.6;background:var(--panel);border:0.5px solid var(--line);border-radius:14px 14px 14px 3px;color:var(--ink);">
+              Ask anything about <strong>Chase Bank</strong> or any lender — fees, loss payee, contacts, submission requirements, or insurance.
+            </div>
+          </div>
+        </div>
+
+        <!-- Quick chips -->
+        <div id="lr-chips" style="padding:0 16px 10px;display:flex;flex-wrap:wrap;gap:6px;flex-shrink:0;">
+          <button class="lr-chip" onclick="lrChip('What are the full fee details for Chase Bank?')">Chase fee breakdown</button>
+          <button class="lr-chip" onclick="lrChip('What is the exact loss payee clause for Chase?')">Chase loss payee</button>
+          <button class="lr-chip" onclick="lrChip('Compare fees for all MF Perm lenders in a table')">Compare MF Perm fees</button>
+          <button class="lr-chip" onclick="lrChip('Which lenders have confirmed loss payee info?')">Confirmed loss payees</button>
+          <button class="lr-chip" onclick="lrChip('What are the Axos Bank insurance requirements?')">Axos insurance reqs</button>
+        </div>
+
+        <!-- Input -->
+        <div style="padding:12px 16px;background:var(--panel);border-top:0.5px solid var(--line);display:flex;gap:10px;align-items:flex-end;flex-shrink:0;">
+          <textarea id="lr-input" rows="1" placeholder="Ask about fees, loss payee, contacts, submission requirements…" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();lrAsk();}" oninput="this.style.height='auto';this.style.height=Math.min(this.scrollHeight,100)+'px';" style="flex:1;padding:10px 14px;border:1.5px solid var(--line);border-radius:12px;font-size:13px;font-family:inherit;color:var(--ink);background:#FCFCFA;resize:none;outline:none;line-height:1.5;min-height:40px;max-height:100px;transition:border-color .15s;box-sizing:border-box;"></textarea>
+          <button id="lr-send-btn" onclick="lrAsk()" style="width:40px;height:40px;border-radius:10px;background:var(--char);border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--gold);font-size:18px;transition:all .15s;" aria-label="Send">↑</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
 </div>
 </div><!-- /tool-view -->
 
 <script>
 // ══ Launcher navigation ══
 const TOOL_META = {
-  stacked: { num: '01', name: 'Stacked Files' },
-  preuw:   { num: '02', name: 'Pre-UW Analyzer' },
+  stacked:   { num: '01', name: 'Stacked Files' },
+  preuw:     { num: '02', name: 'Pre-UW Analyzer' },
+  lenderref: { num: '03', name: 'Lender Reference' },
 };
 function enterTool(tabId) {
   document.getElementById('home-screen').classList.add('hidden');
@@ -1043,6 +1193,132 @@ saveBtn.addEventListener('click', async () => {
 })();
 
 
+
+// ═══════════════════════════════════════════════
+//  LENDER REFERENCE TAB (03)
+// ═══════════════════════════════════════════════
+(function() {
+  let lrMessages = [];
+  let lrActiveLender = 'Chase Bank';
+
+  window.lrSelect = function(el, name, cat, contact, fees, losspayee, confirmed) {
+    document.querySelectorAll('.lr-item').forEach(i => i.classList.remove('active'));
+    el.classList.add('active');
+    lrActiveLender = name;
+    lrMessages = [];
+
+    document.getElementById('lr-active-name').textContent = name;
+    document.getElementById('lr-active-cat').textContent = cat;
+
+    const badge = document.getElementById('lr-confirm-badge');
+    if (confirmed) {
+      badge.textContent = '✓ Confirmed';
+      badge.style.cssText = 'font-size:11px;color:#3D7A50;background:#EDF7F0;border:0.5px solid #B8DEC4;padding:3px 10px;border-radius:6px;font-weight:600;';
+    } else {
+      badge.textContent = '⏳ Pending';
+      badge.style.cssText = 'font-size:11px;color:var(--gold-deep);background:var(--gold-light);border:0.5px solid var(--gold-border);padding:3px 10px;border-radius:6px;font-weight:600;';
+    }
+
+    function setInfo(id, val) {
+      const el = document.getElementById(id);
+      el.textContent = val;
+      el.style.color = val === 'TBD — pending rep outreach' || val === 'TBD' ? 'var(--ink-muted)' : '#3D7A50';
+      el.style.fontStyle = val === 'TBD — pending rep outreach' || val === 'TBD' ? 'italic' : 'normal';
+      el.style.fontWeight = val === 'TBD — pending rep outreach' || val === 'TBD' ? '400' : '500';
+    }
+    setInfo('lr-info-contact', contact);
+    setInfo('lr-info-fees', fees);
+    setInfo('lr-info-losspayee', losspayee);
+
+    const chat = document.getElementById('lr-chat');
+    chat.innerHTML = '';
+    lrAddMsg('ai', `Switched to <strong>${name}</strong>. Ask me anything about their fees, loss payee, contacts, or submission requirements.`);
+  };
+
+  window.lrFilter = function(q) {
+    q = q.toLowerCase();
+    document.querySelectorAll('.lr-item').forEach(item => {
+      const name = item.querySelector('.lr-name').textContent.toLowerCase();
+      item.style.display = (!q || name.includes(q)) ? '' : 'none';
+    });
+    document.querySelectorAll('.lr-group').forEach(g => {
+      const vis = [...g.querySelectorAll('.lr-item')].some(i => i.style.display !== 'none');
+      g.style.display = vis ? '' : 'none';
+    });
+  };
+
+  function lrAddMsg(role, html) {
+    const chat = document.getElementById('lr-chat');
+    const wrap = document.createElement('div');
+    wrap.style.cssText = `display:flex;justify-content:${role === 'user' ? 'flex-end' : 'flex-start'};`;
+    const bubble = document.createElement('div');
+    bubble.className = `lr-bu lr-bu-${role === 'user' ? 'user' : 'ai'}`;
+    bubble.innerHTML = role === 'user' ? html.replace(/</g,'&lt;') : (typeof marked !== 'undefined' ? marked.parse(html) : html);
+    wrap.appendChild(bubble);
+    chat.appendChild(wrap);
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  function lrShowTyping() {
+    const chat = document.getElementById('lr-chat');
+    const wrap = document.createElement('div');
+    wrap.id = 'lr-typing-row';
+    wrap.style.display = 'flex';
+    wrap.innerHTML = '<div class="lr-typing"><span></span><span></span><span></span></div>';
+    chat.appendChild(wrap);
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  window.lrAsk = async function() {
+    const input = document.getElementById('lr-input');
+    const q = (input.value || '').trim();
+    if (!q) return;
+    input.value = '';
+    input.style.height = 'auto';
+
+    lrAddMsg('user', q);
+    lrMessages.push({ role: 'user', content: q });
+    document.getElementById('lr-send-btn').disabled = true;
+    lrShowTyping();
+
+    try {
+      const resp = await fetch(SERVER + '/psc-kb', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: lrMessages })
+      });
+      const t = document.getElementById('lr-typing-row');
+      if (t) t.remove();
+
+      if (!resp.ok) { const e = await resp.json().catch(()=>({})); throw new Error(e.error || 'HTTP ' + resp.status); }
+      const data = await resp.json();
+      const answer = data.answer || 'No answer returned.';
+      lrMessages.push({ role: 'assistant', content: answer });
+      lrAddMsg('ai', answer);
+    } catch(e) {
+      const t = document.getElementById('lr-typing-row');
+      if (t) t.remove();
+      lrAddMsg('ai', '⚠️ Error: ' + e.message + ' — make sure the server is running.');
+    }
+    document.getElementById('lr-send-btn').disabled = false;
+    input.focus();
+  };
+
+  window.lrChip = function(q) {
+    document.getElementById('lr-input').value = q;
+    lrAsk();
+  };
+
+  window.lrRefresh = async function() {
+    try {
+      const resp = await fetch(SERVER + '/psc-kb-refresh', { method: 'POST' });
+      const data = await resp.json();
+      lrAddMsg('ai', data.ok ? '✅ Lender reference refreshed — ' + data.message : '⚠️ ' + data.message);
+    } catch(e) {
+      lrAddMsg('ai', '⚠️ Refresh failed: ' + e.message);
+    }
+  };
+})();
 
 // ═══════════════════════════════════════════════
 //  NEEDS LIST TAB (standalone)

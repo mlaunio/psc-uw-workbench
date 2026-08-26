@@ -82,335 +82,103 @@ SITE_PASSWORD     = CFG.get("SITE_PASSWORD", "")
 PORT              = int(CFG.get("PORT", os.environ.get("PORT", "5833")))
 
 DROPBOX_BASE = {
-    "uwm":  "/Mark Luanio/C2/CLIENTS - LOAN FILES",
-    # PSC's own Dropbox — Stacked Files saves under each borrower's
-    # existing client folder in the shared PSC Team Folder.
+    # PSC — Stacked Files saves under each borrower's client folder
     "team": "/PSC Team Folder/Pacific Shore Capital/Clients",
 }
 
-MKB_PERFECT_FILES_PATH = "/Mark Luanio/Mortgage Knowledge Base/Perfect_Files"
-MKB_DROPBOX_ACCOUNT    = "dropbox_empasm-obelia"
-MKB_GUIDELINES_PATH    = "/Mortgage Knowledge Base/Guidelines/Guidelines_MD"
-
-# ── Lender → subfolder mapping for guideline auto-fetch ──────
-LENDER_FOLDER_MAP = {
-    "nexbank":        "NexBank",
-    "nex bank":       "NexBank",
-    "elite access":   "NexBank",
-    "tls":            "TLS",
-    "the loan store": "TLS",
-    "jumbo elite":    "TLS",
-    "jumbo gold":     "TLS",
-    "homebridge":     "Homebridge",
-    "home bridge":    "Homebridge",
-    "access non-qm":  "Homebridge",
-    "remn":           "REMN-Agency",
-    "rise":           "Rise",
-    "risetpo":        "Rise",
-    "stg":            "STG-Constellation",
-    "constellation":  "STG-Constellation",
-    "eclipse":        "STG-Constellation",
-    "star-1":         "STG-Constellation",
-    "grand jumbo":    "STG-Constellation",
-    "apex":           "STG-Constellation",
-    "vertex":         "STG-Constellation",
-    "change":         "Change-Wholesale",
-    "change wholesale": "Change-Wholesale",
-    "altqm":          "Change-Wholesale",
-    "logan":          "Logan",
-    "logan finance":  "Logan",
-    "foundation":     "Foundation",
-    "fmc":            "Foundation",
-    "homexpress":     "HomeXpress",
-    "home xpress":    "HomeXpress",
-    "primex":         "HomeXpress",
-    "investorx":      "HomeXpress",
-    "corex":          "HomeXpress",
-    "premierx":       "HomeXpress",
-    "oaktree":        "Oaktree",
-    "oak tree":       "Oaktree",
-    "ofc":            "Oaktree",
-    "symmetry":       "SA-Symmetry",
-    "sa ":            "SA-Symmetry",
-    "itin":           "ITIN-WSE",
-    "uwm":            "UWM",
-    "united wholesale": "UWM",
-    "fha":            "FHA-Government",
-    "va ":            "VA-Government",
-    "va purchase":    "VA-Government",
-    "va refi":        "VA-Government",
-    "irrrl":          "VA-Government",
-    "usda":           "USDA-Government",
-}
-
-def detect_lender_folder(text: str) -> str:
-    """Detect lender subfolder from any freeform text (notes, income type, loan type)."""
-    t = text.lower()
-    for keyword, folder in LENDER_FOLDER_MAP.items():
-        if keyword in t:
-            return folder
-    return ""
-
-def fetch_lender_guideline(folder: str, max_files: int = 5, max_chars_per_file: int = 40000) -> str:
-    """Fetch up to max_files .md files from the lender's subfolder in Guidelines_MD.
-    Returns combined markdown text, or empty string on failure."""
-    if not folder:
-        return ""
-    token = CFG.get("DROPBOX_TOKEN_TEAM") or CFG.get("DROPBOX_TOKEN_UWM") or CFG.get("DROPBOX_TOKEN") or ""
-    if not token:
-        return ""
-
-    folder_path = f"{MKB_GUIDELINES_PATH}/{folder}"
-    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-
-    # List files in subfolder
-    try:
-        resp = requests.post(
-            "https://api.dropboxapi.com/2/files/list_folder",
-            headers=headers,
-            json={"path": folder_path, "recursive": False,
-                  "limit": 50, "include_non_downloadable_files": False},
-            timeout=15
-        )
-        if resp.status_code != 200:
-            print(f"  ~ guideline list failed ({folder}): {resp.status_code}")
-            return ""
-        entries = [e for e in resp.json().get("entries", [])
-                   if e.get(".tag") == "file" and e.get("name", "").endswith(".md")]
-    except Exception as e:
-        print(f"  ~ guideline list error ({folder}): {e}")
-        return ""
-
-    if not entries:
-        return ""
-
-    # Prioritize: guidelines > matrices > rate sheets > quick guides
-    def file_priority(e):
-        n = e["name"].lower()
-        if "guideline" in n: return 0
-        if "guide" in n: return 1
-        if "matrix" in n or "matrices" in n: return 2
-        if "quick" in n: return 3
-        return 4
-
-    entries.sort(key=file_priority)
-    entries = entries[:max_files]
-
-    # Download each file via temporary link
-    combined = []
-    for entry in entries:
-        try:
-            link_resp = requests.post(
-                "https://api.dropboxapi.com/2/files/get_temporary_link",
-                headers=headers,
-                json={"path": entry["path_display"]},
-                timeout=10
-            )
-            if link_resp.status_code != 200:
-                continue
-            link = link_resp.json().get("link", "")
-            if not link:
-                continue
-            content_resp = requests.get(link, timeout=20)
-            if content_resp.status_code != 200:
-                continue
-            text = content_resp.text[:max_chars_per_file]
-            combined.append(f"### {entry['name']}\n\n{text}")
-            print(f"  ~ guideline loaded: {entry['name']} ({len(text):,} chars)")
-        except Exception as e:
-            print(f"  ~ guideline download error ({entry['name']}): {e}")
-            continue
-
-    return "\n\n---\n\n".join(combined)
+# ── PSC Lender Reference path (replaces residential MKB) ─────
+PSC_LENDER_REF_PATH = "/PSC Team Folder/Pacific Shore Capital/CLAUDE AI/LENDER REFERENCE"
 
 # ── In-memory session state ───────────────────────────────────
 # Tracks the last Dropbox folder saved per session token so
 # Pre-UW Analyzer can auto-pull docs without manual path entry.
 LAST_SAVED_STATE: dict = {}   # { token: { "folder": str, "borrower": str, "account": str } }
 
-# Loan-type → MKB subfolder mapping
-LOAN_TYPE_TO_PF_FOLDER = {
-    # VA
-    "va_purchase":   "VA_Purchase",
-    "va_refinance":  "VA_Refinance",
-    "va_cashout":    "VA_Refinance",
-    # FHA
-    "fha_purchase":  "FHA_Purchase",
-    "fha_refinance": "FHA_Refinance",
-    "fha_cashout":   "FHA_Refinance",
-    # Conventional
-    "conventional_purchase":  "Conventional_Purchase",
-    "conventional_refinance": "Conventional_Refinance",
-    "conventional_cashout":   "Conventional_Refinance",
-    # SE
-    "se_purchase":  "Self-Employed_Purchase",
-    "se_refinance": "Self-Employed_Refinance",
-    # Non-QM / Specialty
-    "dscr":               "Non-QM",
-    "nonqm_bankstatement":"Non-QM_Bank_Statement",
-    "nonqm_refinance":    "Non-QM_Refinance",
-    "jumbo":              "Jumbo",
-}
+# ── PSC Lender Reference cache (replaces residential MKB cache) ──
+import time as _time
+_PSC_KB_CACHE = {"text": "", "loaded_at": 0.0}
+_PSC_KB_CACHE_TTL = 4 * 3600  # 4 hours
 
-def infer_pf_folder(purpose: str, notes: str, occupancy: str) -> str:
-    """Infer the best Perfect File folder from loan parameters."""
-    p = purpose.lower()
-    n = (notes or "").lower()
-    o = (occupancy or "").lower()
-
-    is_purchase  = "purchase" in p
-    is_refi      = "refin" in p or "cashout" in p or "cash-out" in p
-    is_cashout   = "cash" in p
-
-    # Detect loan type from notes
-    if any(k in n for k in ["va ", "va loan", "active duty", "dfas", "military", "veteran", "coe"]):
-        key = "va_purchase" if is_purchase else "va_cashout" if is_cashout else "va_refinance"
-    elif any(k in n for k in ["fha", "hud", "fha loan"]):
-        key = "fha_purchase" if is_purchase else "fha_refinance"
-    elif any(k in n for k in ["dscr", "debt service", "rental", "investment", "non-owner"]) and "investment" in o.lower():
-        key = "dscr"
-    elif any(k in n for k in ["bank statement", "bank stmt", "12 month", "24 month"]):
-        key = "nonqm_bankstatement"
-    elif any(k in n for k in ["jumbo", "non-qm", "nonqm", "non qm"]):
-        key = "nonqm_refinance" if is_refi else "jumbo"
-    elif any(k in n for k in ["s-corp", "scorp", "1120s", "schedule c", "self-employ", "self employ"]):
-        key = "se_purchase" if is_purchase else "se_refinance"
-    elif is_purchase:
-        key = "conventional_purchase"
-    elif is_cashout:
-        key = "conventional_cashout"
-    else:
-        key = "conventional_refinance"
-
-    return LOAN_TYPE_TO_PF_FOLDER.get(key, "Conventional_Purchase")
-
-def fetch_mkb_perfect_files(pf_folder: str) -> str:
-    """Fetch Perfect File(s) from Dropbox MKB for the given folder. Returns combined text."""
-    import urllib.request as urllib_req
-
-    folder_path = f"{MKB_PERFECT_FILES_PATH}/{pf_folder}"
-    token = CFG.get("DROPBOX_TOKEN_UWM") or CFG.get("DROPBOX_TOKEN") or ""
-    if not token:
-        return ""
-
-    # List the folder
+def fetch_psc_lender_reference() -> str:
+    """Fetch all .md lender reference files from PSC LENDER REFERENCE folder in Dropbox.
+    Returns combined markdown text, or empty string on failure. Never raises."""
     try:
-        list_resp = requests.post(
+        token = CFG.get("DROPBOX_TOKEN_TEAM") or CFG.get("DROPBOX_TOKEN") or ""
+        if not token:
+            print("  ~ PSC KB: no Dropbox token available")
+            return ""
+
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+        resp = requests.post(
             "https://api.dropboxapi.com/2/files/list_folder",
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            json={"path": folder_path, "include_non_downloadable_files": False},
+            headers=headers,
+            json={"path": PSC_LENDER_REF_PATH, "recursive": False,
+                  "limit": 50, "include_non_downloadable_files": False},
             timeout=15
         )
-        if list_resp.status_code != 200:
-            print(f"  ~ MKB list failed: {list_resp.status_code}")
-            return ""
-        entries = list_resp.json().get("entries", [])
-    except Exception as e:
-        print(f"  ~ MKB list error: {e}")
-        return ""
-
-    md_files = [e for e in entries if e.get("name","").endswith(".md")]
-    if not md_files:
-        return ""
-
-    combined = []
-    for entry in md_files[:3]:  # max 3 files per category
-        try:
-            dl_resp = requests.post(
-                "https://content.dropboxapi.com/2/files/download",
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Dropbox-API-Arg": f'{{"path": "{entry["path_display"]}"}}'
-                },
-                timeout=20
-            )
-            if dl_resp.status_code == 200:
-                name_str = entry['name']
-                combined.append(f"=== {name_str} ===\n" + dl_resp.text[:6000])
-        except Exception as e:
-            print(f"  ~ MKB download error {entry['name']}: {e}")
-
-    return "\n\n".join(combined)
-
-def fetch_mkb_guidelines() -> str:
-    """Fetch MKB guidelines from Dropbox. Returns empty string on any error — never raises."""
-    try:
-        token = CFG.get("DROPBOX_TOKEN_UWM") or CFG.get("DROPBOX_TOKEN") or ""
-        if not token:
+        if resp.status_code != 200:
+            print(f"  ~ PSC KB list failed: HTTP {resp.status_code}")
             return ""
 
-        MKB_BASE = "/Mark Luanio/Mortgage Knowledge Base"
-        target_paths = [
-            f"{MKB_BASE}/Guidelines",
-            f"{MKB_BASE}/Guidelines/Simpson Team AI  Lender Guidelines",
-            f"{MKB_BASE}/Procedures_and_SOPs",
-        ]
+        entries = sorted(
+            [e for e in resp.json().get("entries", [])
+             if e.get(".tag") == "file" and e.get("name", "").endswith(".md")],
+            key=lambda e: e.get("name", "").lower()
+        )
+
+        if not entries:
+            print("  ~ PSC KB: no .md files found in LENDER REFERENCE folder")
+            return ""
 
         combined = []
-        seen_paths = set()
-
-        for folder_path in target_paths:
+        for entry in entries:
             try:
-                list_resp = requests.post(
-                    "https://api.dropboxapi.com/2/files/list_folder",
-                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                    json={"path": folder_path, "include_non_downloadable_files": False, "recursive": False},
+                link_resp = requests.post(
+                    "https://api.dropboxapi.com/2/files/get_temporary_link",
+                    headers=headers,
+                    json={"path": entry["path_display"]},
                     timeout=10
                 )
-                if list_resp.status_code != 200:
-                    print(f"  ~ MKB guidelines list skipped ({folder_path}): HTTP {list_resp.status_code}")
+                if link_resp.status_code != 200:
                     continue
-                entries = list_resp.json().get("entries", [])
+                link = link_resp.json().get("link", "")
+                if not link:
+                    continue
+                content_resp = requests.get(link, timeout=20)
+                if content_resp.status_code != 200:
+                    continue
+                text = content_resp.text
+                if text.strip().startswith("<"):
+                    print(f"  ~ PSC KB skipped {entry['name']}: HTML response (token expired?)")
+                    continue
+                lender_name = entry['name'].replace('_Lender_Reference.md', '').replace('_', ' ')
+                combined.append(f"## {lender_name}\n\n{text}")
+                print(f"  ~ PSC KB loaded: {entry['name']} ({len(text):,} chars)")
             except Exception as e:
-                print(f"  ~ MKB guidelines list error ({folder_path}): {e}")
+                print(f"  ~ PSC KB download error ({entry['name']}): {e}")
                 continue
 
-            md_files = [e for e in entries if e.get("name", "").endswith(".md")
-                        and e.get("path_display") not in seen_paths]
-            for entry in md_files[:2]:  # max 2 files — keep token budget under 200k
-                seen_paths.add(entry["path_display"])
-                try:
-                    dl_resp = requests.post(
-                        "https://content.dropboxapi.com/2/files/download",
-                        headers={
-                            "Authorization": f"Bearer {token}",
-                            "Dropbox-API-Arg": json.dumps({"path": entry["path_display"]})
-                        },
-                        timeout=15
-                    )
-                    if dl_resp.status_code == 200:
-                        content_text = dl_resp.text
-                        # Skip if Dropbox returned HTML (expired token, auth error, etc.)
-                        if content_text.strip().startswith("<"):
-                            print(f"  ~ MKB guidelines skipped {entry['name']}: HTML response (token expired?)")
-                            continue
-                        combined.append(f"=== MKB: {entry['name']} ===\n" + content_text[:3000])
-                except Exception as e:
-                    print(f"  ~ MKB guidelines download error {entry['name']}: {e}")
-
-        return "\n\n".join(combined)
+        result = "\n\n---\n\n".join(combined)
+        print(f"  ~ PSC KB: {len(entries)} lender files loaded ({len(result):,} total chars)")
+        return result
 
     except Exception as e:
-        print(f"  ~ fetch_mkb_guidelines failed: {e}")
+        print(f"  ~ fetch_psc_lender_reference failed: {e}")
         return ""
 
-# ── MKB guidelines cache (loaded once at startup, refreshed every 4 hours) ──
-import time as _time
-_MKB_GUIDELINES_CACHE = {"text": "", "loaded_at": 0.0}
-_MKB_CACHE_TTL = 4 * 3600  # 4 hours
-
-def get_mkb_guidelines() -> str:
-    """Return cached MKB guidelines, refreshing if stale. Never raises."""
+def get_psc_kb() -> str:
+    """Return cached PSC lender reference, refreshing if stale. Never raises."""
     now = _time.time()
-    if now - _MKB_GUIDELINES_CACHE["loaded_at"] > _MKB_CACHE_TTL:
-        fresh = fetch_mkb_guidelines()
-        _MKB_GUIDELINES_CACHE["text"] = fresh
-        _MKB_GUIDELINES_CACHE["loaded_at"] = now
+    if now - _PSC_KB_CACHE["loaded_at"] > _PSC_KB_CACHE_TTL:
+        fresh = fetch_psc_lender_reference()
+        _PSC_KB_CACHE["text"] = fresh
+        _PSC_KB_CACHE["loaded_at"] = now
         if fresh:
-            print(f"  ~ MKB guidelines cache refreshed ({len(fresh)} chars)")
+            print(f"  ~ PSC KB cache refreshed ({len(fresh):,} chars)")
         else:
-            print("  ~ MKB guidelines cache: nothing loaded (token stale or no .md files)")
-    return _MKB_GUIDELINES_CACHE["text"]
+            print("  ~ PSC KB cache: nothing loaded — check Dropbox token and folder path")
+    return _PSC_KB_CACHE["text"]
 
 
 DROPBOX_APP_KEY       = CFG.get("DROPBOX_APP_KEY", "")
@@ -969,6 +737,91 @@ def kb_ask():
         return jsonify({'error': 'Request timed out. Please try again.'}), 504
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+@app.route("/psc-kb", methods=["POST", "OPTIONS"])
+def psc_kb():
+    """PSC Lender Reference chat endpoint.
+    Expects JSON: { "messages": [ {role, content}, ... ] }
+    Returns JSON: { "answer": "..." }
+    """
+    if request.method == "OPTIONS":
+        return jsonify({}), 200
+
+    data = request.get_json(force=True)
+    messages = data.get("messages", [])
+
+    if not messages:
+        return jsonify({"error": "No messages provided"}), 400
+
+    if not ANTHROPIC_API_KEY:
+        return jsonify({"error": "Server misconfigured — missing Anthropic API key"}), 500
+
+    kb_text = get_psc_kb()
+
+    system_prompt = f"""You are the PSC Lender Reference Assistant for Pacific Shore Capital, a commercial mortgage broker in San Diego, CA (NMLS #1398439).
+
+You have access to Pacific Shore Capital's internal lender reference database covering their top 20 commercial lenders. For each lender you have:
+- Contact information (rep name, phone, email, address)
+- Lender fees (origination, processing, doc fees, etc.)
+- Loss payee / mortgagee clause address
+- Insurance requirements
+- Submission requirements and needs lists
+- Lender forms on file in Dropbox
+
+Answer questions clearly and directly. If information is marked TBD, say so and note it is pending outreach to the lender rep. When comparing lenders, use a clean table. When asked for loss payee, provide the exact clause text including address. Be concise.
+
+---
+
+PSC LENDER REFERENCE DATABASE:
+
+{kb_text if kb_text else "No lender reference data loaded. Check Dropbox connection and DROPBOX_TOKEN_TEAM env var."}
+"""
+
+    try:
+        resp = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={
+                "Content-Type": "application/json",
+                "x-api-key": ANTHROPIC_API_KEY,
+                "anthropic-version": "2023-06-01",
+            },
+            json={
+                "model": ANTHROPIC_MODEL,
+                "max_tokens": 2000,
+                "system": system_prompt,
+                "messages": messages,
+            },
+            timeout=45,
+        )
+
+        if resp.status_code != 200:
+            return jsonify({"error": f"Anthropic API error: {resp.status_code}", "detail": resp.text}), 502
+
+        result = resp.json()
+        answer = ""
+        for block in result.get("content", []):
+            if block.get("type") == "text":
+                answer += block.get("text", "")
+
+        return jsonify({"answer": answer or "No answer returned."})
+
+    except requests.exceptions.Timeout:
+        return jsonify({"error": "Request timed out. Please try again."}), 504
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/psc-kb-refresh", methods=["POST", "OPTIONS"])
+def psc_kb_refresh():
+    """Force-reload the PSC lender reference cache from Dropbox."""
+    if request.method == "OPTIONS":
+        return jsonify({}), 200
+    _PSC_KB_CACHE["loaded_at"] = 0.0
+    text = get_psc_kb()
+    if text:
+        return jsonify({"ok": True, "chars": len(text), "message": f"Reloaded {len(text):,} chars from Dropbox"})
+    return jsonify({"ok": False, "message": "No data loaded — check Dropbox token and LENDER REFERENCE folder path"}), 500
 
 
 @app.route("/label-and-save", methods=["POST"])
@@ -1893,13 +1746,13 @@ def generate_preuw_pdf():
 
 
 if __name__ == "__main__":
-    print("\n  UW Workbench Server")
-    print("  -------------------")
-    print(f"  Anthropic API : {'OK' if ANTHROPIC_API_KEY and not ANTHROPIC_API_KEY.startswith('YOUR_') else '!! not set'}")
-    print(f"  Dropbox UWM   : {'OK' if dropbox_token('uwm') else '!! not set'}")
-    print(f"  Dropbox Team  : {'OK' if dropbox_token('team') else '(optional) not set'}")
-    print(f"  Model (label) : {ANTHROPIC_MODEL}")
-    print(f"  Model (income): {ANTHROPIC_MODEL_INCOME}")
+    print("\n  PSC Workbench Server")
+    print("  --------------------")
+    print(f"  Anthropic API  : {'OK' if ANTHROPIC_API_KEY and not ANTHROPIC_API_KEY.startswith('YOUR_') else '!! not set'}")
+    print(f"  Dropbox Team   : {'OK' if dropbox_token('team') else '!! not set'}")
+    print(f"  Model (main)   : {ANTHROPIC_MODEL}")
+    print(f"  Model (income) : {ANTHROPIC_MODEL_INCOME}")
+    print(f"  Lender Ref     : {PSC_LENDER_REF_PATH}")
     print(f"\n  Server: http://localhost:{PORT}")
     print("  Leave this window open. Ctrl+C to stop.\n")
     port = int(os.environ.get("PORT", PORT))
