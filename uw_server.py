@@ -297,7 +297,7 @@ FIELD RULES:
 
 doc_type — a short human label, e.g. "Mortgage Statement", "1040 Tax Return", "Financing Quote", "Title Profile", "Homeowners Insurance", "Driver License", "Bank Statement", "Rent Roll", "Sizer", "Lease", "OM" (Offering Memorandum), "Cash Flow".
 
-property_address — the street address (street only, no city/state/zip) of the SUBJECT property this document is about, if it's clearly about one specific property PSC is financing or tracking. If it's a borrower-level document not about any single property (paystub, W-2, 1099, 1040/tax return, K-1, credit report, driver license, passport, personal financial statement, resume/background, entity/trust/LLC formation docs, bank/brokerage statements not securing a specific property), return an EMPTY STRING "". If you cannot confidently identify a specific street address, leave this empty rather than guessing — it is better to file into + Financials than to create a wrong or duplicate property folder.
+property_address — the street address (street only, no city/state/zip) of the SUBJECT property this document is about, if it's clearly about one specific property PSC is financing or tracking. Try hard to find this before giving up — a document type like a P&L, rent roll, sizer, appraisal, financing quote, title profile, OM, or lease is essentially always about a specific property, so look for: a street address anywhere in the document, a property/project name in a header or title (e.g. "Riverside Apartments", "930 B St Portfolio"), a unit/suite reference, or an address embedded in a rent roll or lease line item. If you find a project/property NAME but no street address, return that name instead of an empty string — a named identifier is far better than losing the document into generic borrower-level storage. Only return an EMPTY STRING "" when the document is genuinely borrower-level with no property tie at all (paystub, W-2, 1099, 1040/tax return, K-1, credit report, driver license, passport, personal financial statement, schedule of real estate, resume/background, entity/trust/LLC formation docs, bank/brokerage statements not securing a specific property).
 
 category — one of the ALLOWED categories above, chosen ONLY when property_address is non-empty. Use "" otherwise.
   Due Diligence             — appraisal, ALTA survey, insurance policy (the actual issued policy, not HOI requests), loss runs, NHD (Natural Hazard Disclosure) report, building records/permits, property/deck/roof inspections
@@ -1041,6 +1041,38 @@ def label_and_save():
         # A user-picked property overrides whatever address Claude detected
         # in the document itself.
         effective_property_address = property_override or label.get("property_address", "")
+
+        # Some document types are inherently property-tied — a P&L, rent
+        # roll, appraisal, financing quote, etc. is never really a
+        # "borrower-level" document. Claude is now instructed to try hard
+        # for a street address OR a named property/project identifier
+        # before returning empty. If it still comes back empty for one of
+        # these types, don't bury the file in + Financials — file it under
+        # a clearly-labeled placeholder property folder instead, so it's
+        # easy to find and correctly re-file by hand later, and so it
+        # doesn't get lost among genuine borrower-level documents.
+        GENERIC_PROPERTY_FOLDER = "Unidentified Property — Needs Review"
+        if not effective_property_address:
+            blob_check = f"{label.get('doc_type','')} {file_name}".lower()
+            property_required_kw = [
+                "p&l", "profit and loss", "rent roll", "cash flow", "sizer",
+                "om -", "offering memorandum", "cap ex", "tax bill",
+                "title profile", "title commitment", "title policy",
+                "appraisal", "alta survey", "alta report", "loss runs", "nhd",
+                "natural hazard disclosure", "insurance policy",
+                "homeowners insurance", "hoi ", "coi ", "eoi ",
+                "certificate of insurance", "evidence of insurance",
+                "financing quote", "term sheet", "loan approval",
+                "contractor agreement", "construction budget",
+                "contractor's license", "contractors license",
+                "heloc", "line of credit", "loc statement",
+                "loc estimated closing", "mortgage statement",
+                "lease -", "reposition plan", "building record",
+                "building permit", "deck inspection", "roof inspection",
+                "property inspection",
+            ]
+            if any(k in blob_check for k in property_required_kw):
+                effective_property_address = GENERIC_PROPERTY_FOLDER
 
         property_address, category, form_status, financials_bucket, business_entity = classify_document(
             label.get("doc_type", ""), file_name,
