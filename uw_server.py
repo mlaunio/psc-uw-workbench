@@ -237,20 +237,18 @@ def dropbox_token(account):
 #   Clients/<Borrower>/+ Financials/<Bank Statements|Tax Returns>/<file>
 #   Clients/<Borrower>/+ Financials/Business - <Entity Name>/<file>   ← Owner-User business docs
 #   Clients/<Borrower>/+ Entity Docs/<file>
-#   Clients/<Borrower>/<Property Address>/Lender Forms/<Signed|Unsigned>/<file>
-#   Clients/<Borrower>/<Property Address>/Property Info/<file>        ← includes Construction docs
+#   Clients/<Borrower>/<Property Address>/Due Diligence/<file>
 #   Clients/<Borrower>/<Property Address>/Escrow, Title, Insurance/<file>
-# — plus a separate lead/quote-stage path for prospects who aren't clients yet:
-#   Clients/+ Financing Quotes/<Referring Partner or Prospect>/<Property Address>/<file>
-#   (flat — no category split — since the quote requester isn't necessarily the buyer)
-PROPERTY_SUBFOLDERS = ["Lender Forms", "Property Info", "Escrow, Title, Insurance"]
+#   Clients/<Borrower>/<Property Address>/Lender Forms/<Signed|Unsigned>/<file>
+#   Clients/<Borrower>/<Property Address>/Lines of Credit/<file>
+#   Clients/<Borrower>/<Property Address>/Property Info/<file>        ← includes Construction docs
+PROPERTY_SUBFOLDERS = ["Due Diligence", "Escrow, Title, Insurance", "Lender Forms", "Lines of Credit", "Property Info"]
 DEFAULT_PROPERTY_SUBFOLDER = "Property Info"
 LENDER_FORMS_SUBFOLDERS = ["Signed", "Unsigned"]
 FINANCIALS_FOLDER = "+ Financials"         # borrower-level docs not tied to one property
 FINANCIALS_BUCKETS = ["Bank Statements", "Tax Returns"]
 BUSINESS_SUBFOLDER_PREFIX = "Business - "  # + Financials/Business - <Entity Name>/ (Owner-User)
 ENTITY_DOCS_FOLDER = "+ Entity Docs"       # borrower-level, sibling to + Financials
-LEADS_ROOT = "+ Financing Quotes"          # Clients/+ Financing Quotes/<name>/<property>/<file>
 
 # Stacked Files accepts PDFs plus the Excel/Word formats real client folders
 # are full of (Sizers, financing quotes, P&Ls). Files always save under their
@@ -284,9 +282,11 @@ PSC's folder structure for a confirmed client:
   <Borrower>/+ Financials/Business - [Entity Name]/<file> — Owner-User business docs: balance sheet, business P&L, paystubs, W-2s, business license, business plan, resume, when the loan is an owner-user commercial deal for a specific operating business
   <Borrower>/+ Financials/<file>                     — other borrower-level docs (paystub, W-2, 1099, credit report, driver license, passport, personal financial statement, schedule of real estate, resume) that don't fit Bank Statements, Tax Returns, or a Business folder
   <Borrower>/+ Entity Docs/<file>                    — entity/trust/LLC formation and governance docs (EIN letter, operating agreement, articles of organization, trust certification)
-  <Borrower>/<Property Address>/Lender Forms/<file>  — financing quotes, loan approval, lender-specific paperwork for that property
-  <Borrower>/<Property Address>/Property Info/<file> — rent rolls, P&L/income-expense, cash flow statements, tax bills, cap ex, title profiles, appraisals, sizer/underwriting worksheets, leases, offering memoranda (OM), mortgage statements, and construction docs (contractor agreement, contractor's license, plans, construction budget) for that property
-  <Borrower>/<Property Address>/Escrow, Title, Insurance/<file> — escrow docs, title commitments, HOI/insurance policies for that property
+  <Borrower>/<Property Address>/Due Diligence/<file>       — appraisal, ALTA survey, insurance policy, loss runs, NHD report, building records/permits, property inspections
+  <Borrower>/<Property Address>/Escrow, Title, Insurance/<file> — escrow docs, title commitments, HOI/insurance policies for that property's transaction
+  <Borrower>/<Property Address>/Lender Forms/<file>        — financing quotes, loan approval, lender-specific paperwork for that property
+  <Borrower>/<Property Address>/Lines of Credit/<file>     — HELOC/LOC statements, LOC estimated closing statements, letters of interest tied to a line of credit on that property
+  <Borrower>/<Property Address>/Property Info/<file>       — rent rolls, P&L/income-expense, cash flow statements, tax bills, cap ex, title profiles, sizer/underwriting worksheets, leases, offering memoranda (OM), mortgage statements, and construction docs (contractor agreement, contractor's license, plans, construction budget) for that property
 
 ALLOWED categories (choose exactly one, only when the document is tied to a specific property): {", ".join(PROPERTY_SUBFOLDERS)}
 
@@ -300,9 +300,15 @@ doc_type — a short human label, e.g. "Mortgage Statement", "1040 Tax Return", 
 property_address — the street address (street only, no city/state/zip) of the SUBJECT property this document is about, if it's clearly about one specific property PSC is financing or tracking. If it's a borrower-level document not about any single property (paystub, W-2, 1099, 1040/tax return, K-1, credit report, driver license, passport, personal financial statement, resume/background, entity/trust/LLC formation docs, bank/brokerage statements not securing a specific property), return an EMPTY STRING "". If you cannot confidently identify a specific street address, leave this empty rather than guessing — it is better to file into + Financials than to create a wrong or duplicate property folder.
 
 category — one of the ALLOWED categories above, chosen ONLY when property_address is non-empty. Use "" otherwise.
-  Lender Forms              — financing quotes, term sheets, loan approval/lender-specific paperwork for that property
-  Property Info             — rent rolls, P&L/income-expense statements, cash flow statements/proformas, leases, offering memoranda (OM), tax bills, cap ex, title profiles, appraisals, inspections, reposition plans, sizer/underwriting worksheets, LOC statements tied to the property, mortgage statements on the subject or an REO property, and construction documents (contractor agreement, contractor's license, plans, construction budget) — the general bucket for property records
+  Due Diligence             — appraisal, ALTA survey, insurance policy (the actual issued policy, not HOI requests), loss runs, NHD (Natural Hazard Disclosure) report, building records/permits, property/deck/roof inspections
   Escrow, Title, Insurance  — title commitments/policies, escrow instructions, HOI/insurance policies for that property's transaction
+  Lender Forms              — financing quotes, term sheets, loan approval/lender-specific paperwork for that property
+  Lines of Credit           — HELOC or LOC statements, LOC estimated closing statements, letters of interest specifically tied to a line of credit (not the primary acquisition/refi loan) on that property
+  Property Info             — rent rolls, P&L/income-expense statements, cash flow statements/proformas, leases, offering memoranda (OM), tax bills, cap ex, title profiles, sizer/underwriting worksheets, reposition plans, mortgage statements on the subject or an REO property, and construction documents (contractor agreement, contractor's license, plans, construction budget) — the general bucket for property records
+
+  Due Diligence vs. Property Info — Appraisal, ALTA, inspections, loss runs, and NHD reports go to Due Diligence (formal third-party reports ordered during underwriting). General property records the borrower/broker already has on hand (rent roll, P&L, OM, tax bill, title profile) go to Property Info instead.
+
+  Lines of Credit vs. Lender Forms — only use Lines of Credit when the document is specifically about a HELOC/LOC on this property (not the primary loan being originated). Financing quotes and lender paperwork for the primary acquisition or refinance loan still go to Lender Forms.
 
   Title Profile vs. Title Commitment/Policy — do not confuse these two. A "Title Profile" is a general property/ownership RESEARCH report from a title company (e.g. Chicago Title, First American) — typically titled "Property Profile" by the vendor itself, containing sections like a cover sheet, property photo, property overview, ownership/vesting history, and tax information. It is informational, not tied to an active escrow, and goes to Property Info. A "Title Commitment" or "Title Policy" is a formal legal document tied to an active closing/escrow transaction (insuring title, listing exceptions/exclusions for a specific pending transaction) and goes to Escrow, Title, Insurance instead. If a title-company document reads like a research/overview report rather than a transaction-specific legal commitment or policy, classify it as "Title Profile" under Property Info regardless of what the vendor printed as its own document title.
 
@@ -372,6 +378,18 @@ file_name — a clean filename ending in .pdf, following PSC's exact naming conv
     [Doc Type] - [Street Address].pdf
     Example: Homeowners Insurance - 930 B St.pdf
 
+  Due Diligence:
+    [Doc Type] - [Street Address].pdf
+    Example: Appraisal - 930 B St.pdf
+    Example: ALTA Survey - 930 B St.pdf
+    Example: Loss Runs - 930 B St.pdf
+    Example: NHD Report - 930 B St.pdf
+
+  Lines of Credit:
+    [Doc Type] - [Lender] - [Street Address].pdf
+    Example: HELOC Statement - Chase - 930 B St.pdf
+    Example: LOC Estimated Closing Statement - 930 B St.pdf
+
   Other borrower-level docs (financials_bucket = ""):
     [Doc Type].pdf  or  [Doc Type] - [Date].pdf
     Example: Personal Financial Statement.pdf
@@ -435,17 +453,33 @@ def classify_document(doc_type, file_name, ai_property_address, ai_category,
 
     category = ai_category if ai_category in PROPERTY_SUBFOLDERS else ""
     if not category:
+        # Checked in order of specificity — Due Diligence and Lines of Credit
+        # keywords are narrow/unambiguous, so they're checked before the
+        # broader Escrow/Lender Forms buckets to avoid misrouting.
+        dd_kw = ["appraisal", "alta survey", "alta report", "loss runs",
+                 "nhd", "natural hazard disclosure", "building record",
+                 "building permit", "deck inspection", "roof inspection",
+                 "property inspection", "insurance policy"]
+        loc_kw = ["heloc", "line of credit", "loc statement",
+                  "loc estimated closing", "loc closing statement"]
         # NOTE: bare "title" is deliberately excluded — it would also match
         # "Title Profile" (a Property Info document, not an escrow/title
         # document). Only specific escrow/title-transaction phrases here.
+        # Bare "insurance" is also excluded — "insurance policy" (Due
+        # Diligence, above) vs. COI/EOI/HOI insurance requests (Escrow,
+        # below) are different documents that both contain the word.
         esc_kw    = ["escrow", "title commitment", "title policy", "title insurance",
-                     "preliminary title", "insurance", "hoi ", "homeowners insurance"]
-        lender_kw = ["financing quote", "lender form", "loan approval",
-                     "term sheet", "line of credit", "loc statement", "heloc"]
+                     "preliminary title", "coi ", "eoi ", "certificate of insurance",
+                     "evidence of insurance", "hoi ", "homeowners insurance"]
+        lender_kw = ["financing quote", "lender form", "loan approval", "term sheet"]
         construction_kw = ["contractor agreement", "contractor's license",
                             "contractors license", "construction budget",
                             "construction contract", "building plans"]
-        if any(k in blob for k in esc_kw):
+        if any(k in blob for k in dd_kw):
+            category = "Due Diligence"
+        elif any(k in blob for k in loc_kw):
+            category = "Lines of Credit"
+        elif any(k in blob for k in esc_kw):
             category = "Escrow, Title, Insurance"
         elif any(k in blob for k in lender_kw):
             category = "Lender Forms"
@@ -602,19 +636,40 @@ def dbx_create_folder(token, path):
 
 def dbx_list_folder_names(token, path):
     """Immediate child folder names at `path`, or [] on any error (path
-    missing, timeout, etc.) — used only for best-effort dedup, never
-    load-bearing."""
+    missing, timeout, etc.) — used for both property-folder dedup (small
+    lists) and the Clients-root borrower typeahead (potentially hundreds),
+    so this paginates via list_folder/continue instead of capping at one
+    page."""
     try:
         r = requests.post(
             "https://api.dropboxapi.com/2/files/list_folder",
             headers=dbx_headers(token),
-            json={"path": path, "recursive": False, "limit": 200,
+            json={"path": path, "recursive": False, "limit": 2000,
                   "include_non_downloadable_files": False},
             timeout=20,
         )
         if r.status_code != 200:
             return []
-        return [e["name"] for e in r.json().get("entries", []) if e.get(".tag") == "folder"]
+        data = r.json()
+        names = [e["name"] for e in data.get("entries", []) if e.get(".tag") == "folder"]
+
+        cursor = data.get("cursor")
+        has_more = data.get("has_more", False)
+        while has_more and cursor:
+            r2 = requests.post(
+                "https://api.dropboxapi.com/2/files/list_folder/continue",
+                headers=dbx_headers(token),
+                json={"cursor": cursor},
+                timeout=20,
+            )
+            if r2.status_code != 200:
+                break
+            data2 = r2.json()
+            names.extend(e["name"] for e in data2.get("entries", []) if e.get(".tag") == "folder")
+            cursor = data2.get("cursor")
+            has_more = data2.get("has_more", False)
+
+        return names
     except Exception:
         return []
 
@@ -622,8 +677,7 @@ def dbx_resolve_property_folder(token, parent_path, detected_address):
     """Reuses an existing sibling property folder under `parent_path` if its
     name matches `detected_address` once case/punctuation/spacing is ignored,
     so the same property doesn't fork into near-duplicate folders across
-    saves. `parent_path` is the borrower folder (client mode) or the
-    referrer/prospect folder (lead mode) — the level property folders sit
+    saves. `parent_path` is the borrower folder the property folders sit
     directly under."""
     existing = dbx_list_folder_names(token, parent_path)
     target = _normalize_address(detected_address)
@@ -722,37 +776,64 @@ def ping():
     })
 
 # ── /list-borrowers — typeahead source for Stacked Files ────
-# Returns existing client folder names under Clients/ (mode=client) or
-# existing referrer/prospect names under + Financing Quotes/ (mode=lead),
-# so the borrower field can suggest-as-you-type against real Dropbox
-# folders instead of the user guessing spelling/formatting from memory.
-_BORROWER_LIST_CACHE = {"client": {"names": [], "loaded_at": 0.0},
-                        "lead":   {"names": [], "loaded_at": 0.0}}
+# Returns existing client folder names under Clients/, so the borrower
+# field can suggest-as-you-type against real Dropbox folders instead of
+# the user guessing spelling/formatting from memory.
+_BORROWER_LIST_CACHE = {"names": [], "loaded_at": 0.0}
 _BORROWER_LIST_TTL = 300  # 5 minutes
 
 @app.route("/list-borrowers", methods=["GET"])
 def list_borrowers():
-    mode    = (request.args.get("mode") or "client").strip().lower()
     account = (request.args.get("account") or "team").strip()
-    cache_key = "lead" if mode == "lead" else "client"
 
     now = _time.time()
-    cache = _BORROWER_LIST_CACHE[cache_key]
-    if now - cache["loaded_at"] < _BORROWER_LIST_TTL and cache["names"]:
-        return jsonify({"ok": True, "borrowers": cache["names"], "cached": True})
+    if now - _BORROWER_LIST_CACHE["loaded_at"] < _BORROWER_LIST_TTL and _BORROWER_LIST_CACHE["names"]:
+        return jsonify({"ok": True, "borrowers": _BORROWER_LIST_CACHE["names"], "cached": True})
 
     token = dropbox_token(account)
     base  = DROPBOX_BASE.get(account)
     if not token or not base:
         return jsonify({"ok": False, "borrowers": [], "error": "Dropbox not configured"}), 200
 
-    root = f"{base}/{LEADS_ROOT}" if cache_key == "lead" else base
-    names = dbx_list_folder_names(token, root)
+    names = dbx_list_folder_names(token, base)
     names = sorted(names, key=lambda s: s.lower())
 
-    cache["names"] = names
-    cache["loaded_at"] = now
+    _BORROWER_LIST_CACHE["names"] = names
+    _BORROWER_LIST_CACHE["loaded_at"] = now
     return jsonify({"ok": True, "borrowers": names, "cached": False})
+
+# ── /list-properties — property dropdown for a chosen borrower ─────
+# Returns the existing property-address subfolders under a specific
+# client's folder, so the person can pick "930 B St" from a list instead
+# of retyping it and risking a near-duplicate folder. The "+ Financials"
+# and "+ Entity Docs" special folders are excluded — those aren't
+# properties. Cached briefly per borrower.
+_PROPERTY_LIST_CACHE = {}   # { "borrower::account": {"names": [...], "loaded_at": float} }
+_PROPERTY_LIST_TTL = 120    # 2 minutes — shorter than borrowers since it's used right after picking a client
+
+@app.route("/list-properties", methods=["GET"])
+def list_properties():
+    borrower = (request.args.get("borrower") or "").strip()
+    account  = (request.args.get("account") or "team").strip()
+    if not borrower:
+        return jsonify({"ok": False, "properties": [], "error": "borrower is required"}), 200
+
+    cache_key = f"{borrower}::{account}"
+    now = _time.time()
+    cached = _PROPERTY_LIST_CACHE.get(cache_key)
+    if cached and now - cached["loaded_at"] < _PROPERTY_LIST_TTL:
+        return jsonify({"ok": True, "properties": cached["names"], "cached": True})
+
+    token = dropbox_token(account)
+    base  = DROPBOX_BASE.get(account)
+    if not token or not base:
+        return jsonify({"ok": False, "properties": [], "error": "Dropbox not configured"}), 200
+
+    names = dbx_list_folder_names(token, f"{base}/{borrower}")
+    properties = sorted([n for n in names if not n.startswith("+")], key=lambda s: s.lower())
+
+    _PROPERTY_LIST_CACHE[cache_key] = {"names": properties, "loaded_at": now}
+    return jsonify({"ok": True, "properties": properties, "cached": False})
 
 # ── KB Chat Proxy ────────────────────────────────────────────
 # Proxies chat requests from the Simpson Team KB (static HTML,
@@ -912,11 +993,11 @@ def label_and_save():
         body       = request.get_json(force=True)
         borrower   = (body.get("borrower") or "").strip()
         account    = (body.get("account") or "team").strip().lower()
-        mode       = (body.get("mode") or "client").strip().lower()   # "client" | "lead"
-        # "client"  — categorize into Lender Forms / Property Info / Escrow, Title, Insurance
-        # "quote"   — flat into the property address folder, no category subfolder
-        # (only meaningful in "client" mode — "lead" mode is already always flat)
-        upload_purpose = (body.get("upload_purpose") or "client").strip().lower()
+        # Optional — user-selected property folder from the Property Address
+        # dropdown. When set, this takes priority over whatever property
+        # address Claude reads off the document itself, since the person
+        # uploading already knows which deal these files belong to.
+        property_override = (body.get("property_address") or "").strip()
         filename   = (body.get("filename") or "document.pdf").strip()
         b64        = body.get("base64") or ""
 
@@ -957,56 +1038,38 @@ def label_and_save():
         for ch in '/\\:*?"<>|':
             file_name = file_name.replace(ch, "-")
 
+        # A user-picked property overrides whatever address Claude detected
+        # in the document itself.
+        effective_property_address = property_override or label.get("property_address", "")
+
         property_address, category, form_status, financials_bucket, business_entity = classify_document(
             label.get("doc_type", ""), file_name,
-            label.get("property_address", ""), label.get("category", ""),
+            effective_property_address, label.get("category", ""),
             label.get("form_status", ""), label.get("financials_bucket", ""),
             label.get("business_entity", ""),
         )
 
-        if mode == "lead":
-            # Quote-stage lead/referral — flat under the referring partner or
-            # prospect's name, with no + Financials / + Entity Docs / category
-            # split, since the quote requester isn't necessarily the buyer.
-            parent_path = f"{base}/{LEADS_ROOT}/{borrower}"
-            if property_address:
-                property_folder = dbx_resolve_property_folder(token, parent_path, property_address)
-                dest_dir = f"{parent_path}/{property_folder}"
+        # Confirmed client — full Financials / Entity Docs / Property
+        # Address structure per PSC's naming convention.
+        if property_address:
+            property_folder = dbx_resolve_property_folder(token, f"{base}/{borrower}", property_address)
+            if category == "Lender Forms":
+                dest_dir = f"{base}/{borrower}/{property_folder}/Lender Forms/{form_status or 'Unsigned'}"
             else:
-                property_folder = ""
-                dest_dir = parent_path
-            dbx_ensure_folder_path(token, dest_dir)
-            routed_label = f"{LEADS_ROOT}/{borrower}" + (f"/{property_folder}" if property_folder else "")
-
+                dest_dir = f"{base}/{borrower}/{property_folder}/{category}"
+            routed_label = dest_dir[len(f"{base}/{borrower}/"):]
         else:
-            # Confirmed client — full Financials / Entity Docs / Property
-            # Address structure per PSC's naming convention.
-            if property_address:
-                property_folder = dbx_resolve_property_folder(token, f"{base}/{borrower}", property_address)
-                if upload_purpose == "quote":
-                    # Financing-quote support docs — flat into the property
-                    # folder itself, no Lender Forms / Property Info / Escrow
-                    # split. Borrower-level docs (PFS, bank statements, tax
-                    # returns — no property_address detected) are unaffected
-                    # and still route to + Financials / + Entity Docs below.
-                    dest_dir = f"{base}/{borrower}/{property_folder}"
-                elif category == "Lender Forms":
-                    dest_dir = f"{base}/{borrower}/{property_folder}/Lender Forms/{form_status or 'Unsigned'}"
-                else:
-                    dest_dir = f"{base}/{borrower}/{property_folder}/{category}"
-                routed_label = dest_dir[len(f"{base}/{borrower}/"):]
+            property_folder = ""
+            if financials_bucket == "Entity Docs":
+                dest_dir = f"{base}/{borrower}/{ENTITY_DOCS_FOLDER}"
+            elif financials_bucket == "Business" and business_entity:
+                dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}/{BUSINESS_SUBFOLDER_PREFIX}{business_entity}"
+            elif financials_bucket in FINANCIALS_BUCKETS:
+                dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}/{financials_bucket}"
             else:
-                property_folder = ""
-                if financials_bucket == "Entity Docs":
-                    dest_dir = f"{base}/{borrower}/{ENTITY_DOCS_FOLDER}"
-                elif financials_bucket == "Business" and business_entity:
-                    dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}/{BUSINESS_SUBFOLDER_PREFIX}{business_entity}"
-                elif financials_bucket in FINANCIALS_BUCKETS:
-                    dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}/{financials_bucket}"
-                else:
-                    dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}"
-                routed_label = dest_dir[len(f"{base}/{borrower}/"):]
-            dbx_ensure_folder_path(token, dest_dir)
+                dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}"
+            routed_label = dest_dir[len(f"{base}/{borrower}/"):]
+        dbx_ensure_folder_path(token, dest_dir)
 
         dest       = f"{dest_dir}/{file_name}"
         final_path = dbx_upload(token, dest, file_bytes)
