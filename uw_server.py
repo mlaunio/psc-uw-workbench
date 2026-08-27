@@ -88,6 +88,8 @@ DROPBOX_BASE = {
 
 # ── PSC Lender Reference path (replaces residential MKB) ─────
 PSC_LENDER_REF_PATH = "/PSC Team Folder/Pacific Shore Capital/CLAUDE AI/LENDER REFERENCE"
+PSC_PERFECT_FILES_PATH = "/PSC Team Folder/Pacific Shore Capital/CLAUDE AI/PERFECT FILES"
+PSC_CLAUDE_AI_ROOT = "/PSC Team Folder/Pacific Shore Capital/CLAUDE AI"
 
 # ── In-memory session state ───────────────────────────────────
 # Tracks the last Dropbox folder saved per session token so
@@ -1264,6 +1266,143 @@ def fetch_psc_comps(max_files=3, max_chars_per_file=7000):
 
     return "\n\n---\n\n".join(combined)
 
+# ── Perfect Files reference (by property type) ──────────────
+# Benchmark document sets built from actual funded PSC deals, one MD
+# file per property type. Pre-UW uses these to compare what's in the
+# file against what a genuinely complete file for that property type
+# should contain — this is the source for Section 10 (Documentation
+# Status) rather than a generic guess.
+_PERFECT_FILE_FILENAME_MAP = {
+    "Multi-Family":  "Multi-Family_Perfect_File.md",
+    "Construction":  "Construction_Perfect_File.md",
+    "Owner-User":    "Owner-User_Perfect_File.md",
+    "Commercial":    "Commercial_Perfect_File.md",
+}
+_PERFECT_FILE_CACHE = {}  # { category: {"text": str, "loaded_at": float} }
+_PERFECT_FILE_TTL = 4 * 3600  # 4 hours — same cadence as lender KB
+
+def detect_perfect_file_category(prop_type: str, notes: str) -> str:
+    """Best-effort property-type category from free-text prop_type/notes
+    fields. Returns '' if nothing matches — Pre-UW just skips the
+    Perfect File injection in that case rather than guessing wrong."""
+    text = f"{prop_type or ''} {notes or ''}".lower()
+    if any(k in text for k in ["multi-family", "multifamily", "multi family", "apartment", "units", "mixed-use", "mixed use"]):
+        return "Multi-Family"
+    if any(k in text for k in ["construction", "ground-up", "ground up", "development", "grading", "soils report"]):
+        return "Construction"
+    if any(k in text for k in ["owner-user", "owner user", "owner occupied", "owner-occupied", "sba 7", "sba 504"]):
+        return "Owner-User"
+    if any(k in text for k in ["commercial", "retail", "office", "industrial", "warehouse", "strip mall", "shopping center"]):
+        return "Commercial"
+    return ""
+
+def fetch_perfect_file(category: str) -> str:
+    """Fetch the Perfect File reference MD for a given category. Returns
+    '' on any failure — Pre-UW runs fine without it."""
+    if not category or category not in _PERFECT_FILE_FILENAME_MAP:
+        return ""
+
+    now = _time.time()
+    cached = _PERFECT_FILE_CACHE.get(category)
+    if cached and now - cached["loaded_at"] < _PERFECT_FILE_TTL:
+        return cached["text"]
+
+    try:
+        token = dropbox_token("team")
+        if not token:
+            return ""
+        filename = _PERFECT_FILE_FILENAME_MAP[category]
+        path = f"{PSC_PERFECT_FILES_PATH}/{filename}"
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+        link_resp = requests.post(
+            "https://api.dropboxapi.com/2/files/get_temporary_link",
+            headers=headers, json={"path": path}, timeout=10
+        )
+        if link_resp.status_code != 200:
+            print(f"  ~ Perfect File link failed ({category}): HTTP {link_resp.status_code}")
+            return ""
+        link = link_resp.json().get("link", "")
+        if not link:
+            return ""
+        content_resp = requests.get(link, timeout=15)
+        if content_resp.status_code != 200:
+            return ""
+        text = content_resp.text
+        if text.strip().startswith("<"):
+            print(f"  ~ Perfect File skipped ({category}): HTML response (token expired?)")
+            return ""
+
+        _PERFECT_FILE_CACHE[category] = {"text": text, "loaded_at": now}
+        print(f"  ~ Perfect File loaded ({category}): {len(text):,} chars")
+        return text
+    except Exception as e:
+        print(f"  ~ fetch_perfect_file failed ({category}): {e}")
+        return ""
+
+# ── PSC Needs List (all property types, one file) ────────────
+_NEEDS_LIST_CACHE = {"text": "", "loaded_at": 0.0}
+_NEEDS_LIST_TTL = 4 * 3600
+
+def fetch_psc_needs_list() -> str:
+    """Fetch the PSC Needs List MD from the CLAUDE AI root folder. Looks
+    for any file with 'needs list' in the name (case-insensitive) so it
+    survives minor renames. Returns '' on any failure."""
+    now = _time.time()
+    if now - _NEEDS_LIST_CACHE["loaded_at"] < _NEEDS_LIST_TTL and _NEEDS_LIST_CACHE["text"]:
+        return _NEEDS_LIST_CACHE["text"]
+
+    try:
+        token = dropbox_token("team")
+        if not token:
+            return ""
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+        list_resp = requests.post(
+            "https://api.dropboxapi.com/2/files/list_folder",
+            headers=headers,
+            json={"path": PSC_CLAUDE_AI_ROOT, "recursive": False,
+                  "limit": 100, "include_non_downloadable_files": False},
+            timeout=15
+        )
+        if list_resp.status_code != 200:
+            print(f"  ~ Needs List folder listing failed: HTTP {list_resp.status_code}")
+            return ""
+        entries = list_resp.json().get("entries", [])
+        match = next(
+            (e for e in entries if e.get(".tag") == "file"
+             and e.get("name", "").endswith(".md")
+             and "needs list" in e.get("name", "").lower()),
+            None
+        )
+        if not match:
+            print("  ~ No Needs List .md file found in CLAUDE AI root")
+            return ""
+
+        link_resp = requests.post(
+            "https://api.dropboxapi.com/2/files/get_temporary_link",
+            headers=headers, json={"path": match["path_display"]}, timeout=10
+        )
+        if link_resp.status_code != 200:
+            return ""
+        link = link_resp.json().get("link", "")
+        if not link:
+            return ""
+        content_resp = requests.get(link, timeout=15)
+        if content_resp.status_code != 200:
+            return ""
+        text = content_resp.text
+        if text.strip().startswith("<"):
+            return ""
+
+        _NEEDS_LIST_CACHE["text"] = text
+        _NEEDS_LIST_CACHE["loaded_at"] = now
+        print(f"  ~ Needs List loaded: {match['name']} ({len(text):,} chars)")
+        return text
+    except Exception as e:
+        print(f"  ~ fetch_psc_needs_list failed: {e}")
+        return ""
+
 # ── Claude system prompt: Pre-UW Analyzer (commercial) ──────
 # Rebuilt for PSC's actual business — commercial real estate purchase,
 # refinance, bridge and SBA lending against DCR/LTV — replacing the
@@ -1316,7 +1455,7 @@ Compare this deal's pricing/DCR/LTV against the PSC comparable deals provided, i
 Do NOT invent a fixed panel of specific lender names — you do not reliably know PSC's current lender relationships. Instead, identify which LENDER TYPES fit this deal (e.g., credit union portfolio lender, community/regional bank commercial group, SBA 504/7(a) lender, agency small-balance multifamily, bridge/private debt fund, life company, CMBS conduit) and why, based on loan size, DCR/LTV, property type, and timeline. If a specific lender is named in the PSC comparable deals or uploaded documents as having actually funded or quoted a similar deal, you may cite that lender by name as real precedent. Otherwise, note explicitly that specific lender fit should be confirmed against PSC's current lender relationships.
 
 ## 10. Documentation Status
-Two-column read: what's been provided vs. what's still needed to move this from Pre-UW to a full submission package.
+Two-column read: what's been provided vs. what's still needed to move this from Pre-UW to a full submission package. When a Perfect File reference and/or PSC Needs List are provided below, use them as the actual benchmark — name specific missing documents by comparing against that reference rather than a generic checklist. If neither is available for this property type, fall back to general commercial underwriting document expectations and say so.
 
 ## 11. Red Flags
 Concrete underwriting concerns only — thin DCR cushion, unverified income, missing entity docs, title/environmental concerns, borrower concentration, etc. Write "None identified from the materials provided" if genuinely none.
@@ -1499,6 +1638,14 @@ def pre_uw():
         else:
             print("  ~ No PSC comps found — using embedded commercial benchmarks in system prompt")
 
+        # Fetch the matching Perfect File benchmark (by detected property type)
+        # and the PSC Needs List — both built from real funded PSC deals /
+        # Krystle's LOI checklist, used to ground Sections 10 and 11 in an
+        # actual reference instead of a generic guess.
+        perfect_file_category = detect_perfect_file_category(prop_type, notes)
+        perfect_file_text = fetch_perfect_file(perfect_file_category) if perfect_file_category else ""
+        needs_list_text = fetch_psc_needs_list()
+
         # Quick entry summary
         truncation_notice = ""
         if truncated_docs:
@@ -1526,7 +1673,9 @@ Scenario description (primary source of truth — extract borrower/entity, prope
 {notes if notes else "none provided — rely on the uploaded documents"}
 
 Run the complete 12-section commercial pre-UW analysis, lender-type fit assessment, and comparable-deal benchmarking.
-{"PSC comparable deals are included below — real recent Financing Quotes/Sizers from PSC's own Dropbox." if psc_comps else "No PSC comparable deals were found for this run — use the embedded commercial benchmarks in your instructions and say so in Section 8."}"""
+{"PSC comparable deals are included below — real recent Financing Quotes/Sizers from PSC's own Dropbox." if psc_comps else "No PSC comparable deals were found for this run — use the embedded commercial benchmarks in your instructions and say so in Section 8."}
+{f"A Perfect File reference for {perfect_file_category} property is included below — use it as the Section 10 benchmark." if perfect_file_text else "No Perfect File reference matched this property type — fall back to general commercial documentation expectations in Section 10."}
+{"The PSC Needs List is included below — use the matching property-type section for Sections 10 and 12." if needs_list_text else ""}"""
 
         content.append({"type": "text", "text": entry_text})
 
@@ -1554,6 +1703,28 @@ Run the complete 12-section commercial pre-UW analysis, lender-type fit assessme
                          "pricing/structure comps only; they may not match this deal's property type "
                          "or purpose — use judgment about which comps are actually relevant, and say "
                          "so plainly if none of them are a good match:\n\n" + psc_comps)
+            })
+
+        # Inject the Perfect File benchmark for this property type, if detected
+        if perfect_file_text:
+            content.append({
+                "type": "text",
+                "text": (f"PERFECT FILE REFERENCE — {perfect_file_category} (from PSC's confirmed-"
+                         "complete funded deals). Use this as the benchmark for Section 10 "
+                         "(Documentation Status): compare what's actually been provided in this "
+                         "deal against the document set and structure shown here, and call out "
+                         "specifically what's missing relative to this reference:\n\n" + perfect_file_text[:15000])
+            })
+
+        # Inject the PSC Needs List, if loaded
+        if needs_list_text:
+            content.append({
+                "type": "text",
+                "text": ("PSC NEEDS LIST (borrower-facing checklist by property type, from PSC's "
+                         "Letter of Interest requirements). Use the section matching this deal's "
+                         "property type to inform Section 10 (Documentation Status) and Section 12 "
+                         "(Conditions & Next Steps) — this is what PSC actually asks borrowers for:\n\n"
+                         + needs_list_text[:8000])
             })
 
         payload = {
