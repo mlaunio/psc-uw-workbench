@@ -721,6 +721,39 @@ def ping():
         "dropbox_root_namespace_id": _dropbox_root_namespace_id(team_token) or None,
     })
 
+# ── /list-borrowers — typeahead source for Stacked Files ────
+# Returns existing client folder names under Clients/ (mode=client) or
+# existing referrer/prospect names under + Financing Quotes/ (mode=lead),
+# so the borrower field can suggest-as-you-type against real Dropbox
+# folders instead of the user guessing spelling/formatting from memory.
+_BORROWER_LIST_CACHE = {"client": {"names": [], "loaded_at": 0.0},
+                        "lead":   {"names": [], "loaded_at": 0.0}}
+_BORROWER_LIST_TTL = 300  # 5 minutes
+
+@app.route("/list-borrowers", methods=["GET"])
+def list_borrowers():
+    mode    = (request.args.get("mode") or "client").strip().lower()
+    account = (request.args.get("account") or "team").strip()
+    cache_key = "lead" if mode == "lead" else "client"
+
+    now = _time.time()
+    cache = _BORROWER_LIST_CACHE[cache_key]
+    if now - cache["loaded_at"] < _BORROWER_LIST_TTL and cache["names"]:
+        return jsonify({"ok": True, "borrowers": cache["names"], "cached": True})
+
+    token = dropbox_token(account)
+    base  = DROPBOX_BASE.get(account)
+    if not token or not base:
+        return jsonify({"ok": False, "borrowers": [], "error": "Dropbox not configured"}), 200
+
+    root = f"{base}/{LEADS_ROOT}" if cache_key == "lead" else base
+    names = dbx_list_folder_names(token, root)
+    names = sorted(names, key=lambda s: s.lower())
+
+    cache["names"] = names
+    cache["loaded_at"] = now
+    return jsonify({"ok": True, "borrowers": names, "cached": False})
+
 # ── KB Chat Proxy ────────────────────────────────────────────
 # Proxies chat requests from the Simpson Team KB (static HTML,
 # hosted at https://simpson-team-kb.onrender.com) to the Anthropic

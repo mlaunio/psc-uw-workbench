@@ -498,9 +498,24 @@
         </div>
       </div>
       <div class="row" style="margin-top:12px;">
-        <div>
+        <div style="position:relative;">
           <label class="field-label" id="borrowerLabel">Borrower (Last, First)</label>
           <input type="text" id="borrower" placeholder="e.g. Martinez, Oscar" autocomplete="off">
+          <div id="borrowerSuggest" style="
+            display:none;
+            position:absolute;
+            top:100%;
+            left:0;
+            right:0;
+            margin-top:4px;
+            background:#fff;
+            border:1.5px solid var(--line);
+            border-radius:10px;
+            box-shadow:0 8px 24px rgba(0,0,0,.08);
+            max-height:220px;
+            overflow-y:auto;
+            z-index:20;
+          "></div>
         </div>
       </div>
       <div id="modeHint" style="font-size:11px;color:#8a93a6;margin-top:6px;line-height:1.45;">Each file is read by AI and routed automatically to the right property folder (or + Financials for borrower-level docs like tax returns, ID, and credit reports) under this borrower.</div>
@@ -865,8 +880,70 @@ function updateModeUI() {
 document.addEventListener('DOMContentLoaded', function() {
   const mc = document.getElementById('modeClient');
   const ml = document.getElementById('modeLead');
-  if (mc) mc.addEventListener('click', () => { saveMode = 'client'; updateModeUI(); });
-  if (ml) ml.addEventListener('click', () => { saveMode = 'lead'; updateModeUI(); });
+  if (mc) mc.addEventListener('click', () => { saveMode = 'client'; updateModeUI(); refreshBorrowerList(); });
+  if (ml) ml.addEventListener('click', () => { saveMode = 'lead'; updateModeUI(); refreshBorrowerList(); });
+});
+
+// ---------- borrower typeahead (suggests existing Dropbox folders) ----------
+let borrowerList = [];
+let borrowerListLoadedForMode = null;
+
+async function refreshBorrowerList() {
+  if (borrowerListLoadedForMode === saveMode) return; // already have this mode's list
+  try {
+    const resp = await fetch(`${SERVER}/list-borrowers?mode=${saveMode}&account=team`);
+    const data = await resp.json();
+    borrowerList = (data.ok && Array.isArray(data.borrowers)) ? data.borrowers : [];
+    borrowerListLoadedForMode = saveMode;
+  } catch (e) {
+    borrowerList = [];
+  }
+}
+
+function renderBorrowerSuggestions(query) {
+  const box = document.getElementById('borrowerSuggest');
+  if (!box) return;
+  const q = (query || '').trim().toLowerCase();
+  const matches = q
+    ? borrowerList.filter(n => n.toLowerCase().includes(q)).slice(0, 8)
+    : borrowerList.slice(0, 8);
+
+  if (!matches.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+
+  box.innerHTML = matches.map(name => {
+    const safe = name.replace(/'/g, "\\'");
+    return `<div class="borrower-suggest-item" onclick="selectBorrower('${safe}')"
+      style="padding:9px 12px;font-size:13px;color:var(--ink,#1a1a18);cursor:pointer;border-bottom:1px solid #f0f0ee;"
+      onmouseenter="this.style.background='#FAF5EC'" onmouseleave="this.style.background='#fff'">${name}</div>`;
+  }).join('');
+  box.style.display = 'block';
+}
+
+function selectBorrower(name) {
+  const input = document.getElementById('borrower');
+  input.value = name;
+  const box = document.getElementById('borrowerSuggest');
+  if (box) { box.style.display = 'none'; box.innerHTML = ''; }
+  input.focus();
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+  const input = document.getElementById('borrower');
+  const box = document.getElementById('borrowerSuggest');
+  if (!input) return;
+
+  refreshBorrowerList(); // initial load for default mode
+
+  input.addEventListener('focus', async () => {
+    await refreshBorrowerList();
+    renderBorrowerSuggestions(input.value);
+  });
+  input.addEventListener('input', () => renderBorrowerSuggestions(input.value));
+  document.addEventListener('click', (e) => {
+    if (box && !box.contains(e.target) && e.target !== input) {
+      box.style.display = 'none';
+    }
+  });
 });
 
 // ---------- upload purpose toggle (client mode only) ----------
