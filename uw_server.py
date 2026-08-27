@@ -242,6 +242,9 @@ def dropbox_token(account):
 #   Clients/<Borrower>/<Property Address>/Lender Forms/<Signed|Unsigned>/<file>
 #   Clients/<Borrower>/<Property Address>/Lines of Credit/<file>
 #   Clients/<Borrower>/<Property Address>/Property Info/<file>        ← includes Construction docs
+# — plus a separate lead/quote-stage path for prospects who aren't clients yet:
+#   Clients/+ Financing Quotes/<Referring Partner or Prospect>/<Property Address>/<file>
+#   (flat — no category split — since the quote requester isn't necessarily the buyer)
 PROPERTY_SUBFOLDERS = ["Due Diligence", "Escrow, Title, Insurance", "Lender Forms", "Lines of Credit", "Property Info"]
 DEFAULT_PROPERTY_SUBFOLDER = "Property Info"
 LENDER_FORMS_SUBFOLDERS = ["Signed", "Unsigned"]
@@ -249,6 +252,7 @@ FINANCIALS_FOLDER = "+ Financials"         # borrower-level docs not tied to one
 FINANCIALS_BUCKETS = ["Bank Statements", "Tax Returns"]
 BUSINESS_SUBFOLDER_PREFIX = "Business - "  # + Financials/Business - <Entity Name>/ (Owner-User)
 ENTITY_DOCS_FOLDER = "+ Entity Docs"       # borrower-level, sibling to + Financials
+LEADS_ROOT = "+ Financing Quotes"          # Clients/+ Financing Quotes/<name>/<property>/<file>
 
 # Stacked Files accepts PDFs plus the Excel/Word formats real client folders
 # are full of (Sizers, financing quotes, P&Ls). Files always save under their
@@ -776,49 +780,57 @@ def ping():
     })
 
 # ── /list-borrowers — typeahead source for Stacked Files ────
-# Returns existing client folder names under Clients/, so the borrower
-# field can suggest-as-you-type against real Dropbox folders instead of
-# the user guessing spelling/formatting from memory.
-_BORROWER_LIST_CACHE = {"names": [], "loaded_at": 0.0}
+# Returns existing client folder names under Clients/ (mode=client) or
+# existing referrer/prospect names under + Financing Quotes/ (mode=lead),
+# so the borrower field can suggest-as-you-type against real Dropbox
+# folders instead of the user guessing spelling/formatting from memory.
+_BORROWER_LIST_CACHE = {"client": {"names": [], "loaded_at": 0.0},
+                        "lead":   {"names": [], "loaded_at": 0.0}}
 _BORROWER_LIST_TTL = 300  # 5 minutes
 
 @app.route("/list-borrowers", methods=["GET"])
 def list_borrowers():
+    mode    = (request.args.get("mode") or "client").strip().lower()
     account = (request.args.get("account") or "team").strip()
+    cache_key = "lead" if mode == "lead" else "client"
 
     now = _time.time()
-    if now - _BORROWER_LIST_CACHE["loaded_at"] < _BORROWER_LIST_TTL and _BORROWER_LIST_CACHE["names"]:
-        return jsonify({"ok": True, "borrowers": _BORROWER_LIST_CACHE["names"], "cached": True})
+    cache = _BORROWER_LIST_CACHE[cache_key]
+    if now - cache["loaded_at"] < _BORROWER_LIST_TTL and cache["names"]:
+        return jsonify({"ok": True, "borrowers": cache["names"], "cached": True})
 
     token = dropbox_token(account)
     base  = DROPBOX_BASE.get(account)
     if not token or not base:
         return jsonify({"ok": False, "borrowers": [], "error": "Dropbox not configured"}), 200
 
-    names = dbx_list_folder_names(token, base)
+    root = f"{base}/{LEADS_ROOT}" if cache_key == "lead" else base
+    names = dbx_list_folder_names(token, root)
     names = sorted(names, key=lambda s: s.lower())
 
-    _BORROWER_LIST_CACHE["names"] = names
-    _BORROWER_LIST_CACHE["loaded_at"] = now
+    cache["names"] = names
+    cache["loaded_at"] = now
     return jsonify({"ok": True, "borrowers": names, "cached": False})
 
 # ── /list-properties — property dropdown for a chosen borrower ─────
 # Returns the existing property-address subfolders under a specific
-# client's folder, so the person can pick "930 B St" from a list instead
-# of retyping it and risking a near-duplicate folder. The "+ Financials"
-# and "+ Entity Docs" special folders are excluded — those aren't
-# properties. Cached briefly per borrower.
-_PROPERTY_LIST_CACHE = {}   # { "borrower::account": {"names": [...], "loaded_at": float} }
+# client's folder (mode=client) or prospect's folder (mode=lead), so the
+# person can pick "930 B St" from a list instead of retyping it and
+# risking a near-duplicate folder. The "+ Financials" and "+ Entity Docs"
+# special folders are excluded — those aren't properties. Cached briefly
+# per borrower + mode.
+_PROPERTY_LIST_CACHE = {}   # { "mode::borrower::account": {"names": [...], "loaded_at": float} }
 _PROPERTY_LIST_TTL = 120    # 2 minutes — shorter than borrowers since it's used right after picking a client
 
 @app.route("/list-properties", methods=["GET"])
 def list_properties():
     borrower = (request.args.get("borrower") or "").strip()
     account  = (request.args.get("account") or "team").strip()
+    mode     = (request.args.get("mode") or "client").strip().lower()
     if not borrower:
         return jsonify({"ok": False, "properties": [], "error": "borrower is required"}), 200
 
-    cache_key = f"{borrower}::{account}"
+    cache_key = f"{mode}::{borrower}::{account}"
     now = _time.time()
     cached = _PROPERTY_LIST_CACHE.get(cache_key)
     if cached and now - cached["loaded_at"] < _PROPERTY_LIST_TTL:
@@ -829,7 +841,8 @@ def list_properties():
     if not token or not base:
         return jsonify({"ok": False, "properties": [], "error": "Dropbox not configured"}), 200
 
-    names = dbx_list_folder_names(token, f"{base}/{borrower}")
+    parent = f"{base}/{LEADS_ROOT}/{borrower}" if mode == "lead" else f"{base}/{borrower}"
+    names = dbx_list_folder_names(token, parent)
     properties = sorted([n for n in names if not n.startswith("+")], key=lambda s: s.lower())
 
     _PROPERTY_LIST_CACHE[cache_key] = {"names": properties, "loaded_at": now}
@@ -993,6 +1006,7 @@ def label_and_save():
         body       = request.get_json(force=True)
         borrower   = (body.get("borrower") or "").strip()
         account    = (body.get("account") or "team").strip().lower()
+        mode       = (body.get("mode") or "client").strip().lower()   # "client" | "lead"
         # Optional — user-selected property folder from the Property Address
         # dropdown. When set, this takes priority over whatever property
         # address Claude reads off the document itself, since the person
@@ -1081,26 +1095,42 @@ def label_and_save():
             label.get("business_entity", ""),
         )
 
-        # Confirmed client — full Financials / Entity Docs / Property
-        # Address structure per PSC's naming convention.
-        if property_address:
-            property_folder = dbx_resolve_property_folder(token, f"{base}/{borrower}", property_address)
-            if category == "Lender Forms":
-                dest_dir = f"{base}/{borrower}/{property_folder}/Lender Forms/{form_status or 'Unsigned'}"
+        if mode == "lead":
+            # Quote-stage lead/referral — flat under the referring partner or
+            # prospect's name, with no + Financials / + Entity Docs / category
+            # split, since the quote requester isn't necessarily the buyer and
+            # the file structure doesn't need to be as formal yet.
+            parent_path = f"{base}/{LEADS_ROOT}/{borrower}"
+            if property_address:
+                property_folder = dbx_resolve_property_folder(token, parent_path, property_address)
+                dest_dir = f"{parent_path}/{property_folder}"
             else:
-                dest_dir = f"{base}/{borrower}/{property_folder}/{category}"
-            routed_label = dest_dir[len(f"{base}/{borrower}/"):]
+                property_folder = ""
+                dest_dir = parent_path
+            routed_label = f"{LEADS_ROOT}/{borrower}" + (f"/{property_folder}" if property_folder else "")
+
         else:
-            property_folder = ""
-            if financials_bucket == "Entity Docs":
-                dest_dir = f"{base}/{borrower}/{ENTITY_DOCS_FOLDER}"
-            elif financials_bucket == "Business" and business_entity:
-                dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}/{BUSINESS_SUBFOLDER_PREFIX}{business_entity}"
-            elif financials_bucket in FINANCIALS_BUCKETS:
-                dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}/{financials_bucket}"
+            # Confirmed client — full Financials / Entity Docs / Property
+            # Address structure per PSC's naming convention.
+            if property_address:
+                property_folder = dbx_resolve_property_folder(token, f"{base}/{borrower}", property_address)
+                if category == "Lender Forms":
+                    dest_dir = f"{base}/{borrower}/{property_folder}/Lender Forms/{form_status or 'Unsigned'}"
+                else:
+                    dest_dir = f"{base}/{borrower}/{property_folder}/{category}"
+                routed_label = dest_dir[len(f"{base}/{borrower}/"):]
             else:
-                dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}"
-            routed_label = dest_dir[len(f"{base}/{borrower}/"):]
+                property_folder = ""
+                if financials_bucket == "Entity Docs":
+                    dest_dir = f"{base}/{borrower}/{ENTITY_DOCS_FOLDER}"
+                elif financials_bucket == "Business" and business_entity:
+                    dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}/{BUSINESS_SUBFOLDER_PREFIX}{business_entity}"
+                elif financials_bucket in FINANCIALS_BUCKETS:
+                    dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}/{financials_bucket}"
+                else:
+                    dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}"
+                routed_label = dest_dir[len(f"{base}/{borrower}/"):]
+
         dbx_ensure_folder_path(token, dest_dir)
 
         dest       = f"{dest_dir}/{file_name}"
