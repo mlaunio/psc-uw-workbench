@@ -235,9 +235,10 @@ def dropbox_token(account):
 
 # Stacked Files mirrors PSC's actual file-naming convention document:
 #   Clients/<Borrower>/+ Financials/<Bank Statements|Tax Returns>/<file>
+#   Clients/<Borrower>/+ Financials/Business - <Entity Name>/<file>   ← Owner-User business docs
 #   Clients/<Borrower>/+ Entity Docs/<file>
 #   Clients/<Borrower>/<Property Address>/Lender Forms/<Signed|Unsigned>/<file>
-#   Clients/<Borrower>/<Property Address>/Property Info/<file>
+#   Clients/<Borrower>/<Property Address>/Property Info/<file>        ← includes Construction docs
 #   Clients/<Borrower>/<Property Address>/Escrow, Title, Insurance/<file>
 # — plus a separate lead/quote-stage path for prospects who aren't clients yet:
 #   Clients/+ Financing Quotes/<Referring Partner or Prospect>/<Property Address>/<file>
@@ -247,6 +248,7 @@ DEFAULT_PROPERTY_SUBFOLDER = "Property Info"
 LENDER_FORMS_SUBFOLDERS = ["Signed", "Unsigned"]
 FINANCIALS_FOLDER = "+ Financials"         # borrower-level docs not tied to one property
 FINANCIALS_BUCKETS = ["Bank Statements", "Tax Returns"]
+BUSINESS_SUBFOLDER_PREFIX = "Business - "  # + Financials/Business - <Entity Name>/ (Owner-User)
 ENTITY_DOCS_FOLDER = "+ Entity Docs"       # borrower-level, sibling to + Financials
 LEADS_ROOT = "+ Financing Quotes"          # Clients/+ Financing Quotes/<name>/<property>/<file>
 
@@ -279,16 +281,17 @@ LABEL_SYSTEM = f"""You are a senior loan processor for Pacific Shore Capital (PS
 PSC's folder structure for a confirmed client:
   <Borrower>/+ Financials/Bank Statements/<file>     — bank/brokerage/asset statements
   <Borrower>/+ Financials/Tax Returns/<file>         — 1040s, 1065s, 1120s, K-1s, tax transcripts
-  <Borrower>/+ Financials/<file>                     — other borrower-level docs (paystub, W-2, 1099, credit report, driver license, passport, personal financial statement, resume) that don't fit Bank Statements or Tax Returns
+  <Borrower>/+ Financials/Business - [Entity Name]/<file> — Owner-User business docs: balance sheet, business P&L, paystubs, W-2s, business license, business plan, resume, when the loan is an owner-user commercial deal for a specific operating business
+  <Borrower>/+ Financials/<file>                     — other borrower-level docs (paystub, W-2, 1099, credit report, driver license, passport, personal financial statement, schedule of real estate, resume) that don't fit Bank Statements, Tax Returns, or a Business folder
   <Borrower>/+ Entity Docs/<file>                    — entity/trust/LLC formation and governance docs (EIN letter, operating agreement, articles of organization, trust certification)
   <Borrower>/<Property Address>/Lender Forms/<file>  — financing quotes, loan approval, lender-specific paperwork for that property
-  <Borrower>/<Property Address>/Property Info/<file> — rent rolls, P&L/income-expense, cash flow statements, tax bills, cap ex, title profiles, appraisals, sizer/underwriting worksheets, leases, offering memoranda (OM), and other general property records
+  <Borrower>/<Property Address>/Property Info/<file> — rent rolls, P&L/income-expense, cash flow statements, tax bills, cap ex, title profiles, appraisals, sizer/underwriting worksheets, leases, offering memoranda (OM), mortgage statements, and construction docs (contractor agreement, contractor's license, plans, construction budget) for that property
   <Borrower>/<Property Address>/Escrow, Title, Insurance/<file> — escrow docs, title commitments, HOI/insurance policies for that property
 
 ALLOWED categories (choose exactly one, only when the document is tied to a specific property): {", ".join(PROPERTY_SUBFOLDERS)}
 
 Return ONLY a JSON object, no prose, no markdown fences:
-{{"doc_type": "...", "file_name": "...", "property_address": "...", "category": "...", "form_status": "...", "financials_bucket": "..."}}
+{{"doc_type": "...", "file_name": "...", "property_address": "...", "category": "...", "form_status": "...", "financials_bucket": "...", "business_entity": "..."}}
 
 FIELD RULES:
 
@@ -298,14 +301,16 @@ property_address — the street address (street only, no city/state/zip) of the 
 
 category — one of the ALLOWED categories above, chosen ONLY when property_address is non-empty. Use "" otherwise.
   Lender Forms              — financing quotes, term sheets, loan approval/lender-specific paperwork for that property
-  Property Info             — rent rolls, P&L/income-expense statements, cash flow statements/proformas, leases, offering memoranda (OM), tax bills, cap ex, title profiles, appraisals, inspections, reposition plans, sizer/underwriting worksheets, LOC statements tied to the property — the general bucket for property records
+  Property Info             — rent rolls, P&L/income-expense statements, cash flow statements/proformas, leases, offering memoranda (OM), tax bills, cap ex, title profiles, appraisals, inspections, reposition plans, sizer/underwriting worksheets, LOC statements tied to the property, mortgage statements on the subject or an REO property, and construction documents (contractor agreement, contractor's license, plans, construction budget) — the general bucket for property records
   Escrow, Title, Insurance  — title commitments/policies, escrow instructions, HOI/insurance policies for that property's transaction
 
   Title Profile vs. Title Commitment/Policy — do not confuse these two. A "Title Profile" is a general property/ownership RESEARCH report from a title company (e.g. Chicago Title, First American) — typically titled "Property Profile" by the vendor itself, containing sections like a cover sheet, property photo, property overview, ownership/vesting history, and tax information. It is informational, not tied to an active escrow, and goes to Property Info. A "Title Commitment" or "Title Policy" is a formal legal document tied to an active closing/escrow transaction (insuring title, listing exceptions/exclusions for a specific pending transaction) and goes to Escrow, Title, Insurance instead. If a title-company document reads like a research/overview report rather than a transaction-specific legal commitment or policy, classify it as "Title Profile" under Property Info regardless of what the vendor printed as its own document title.
 
 form_status — ONLY set when category is "Lender Forms": return "Signed" if the document shows completed signatures/initials/executed dates, or "Unsigned" if it is a blank template, unexecuted form, or you cannot tell. Use "" when category is not "Lender Forms".
 
-financials_bucket — ONLY set when property_address is empty (borrower-level document): return "Bank Statements" for bank/brokerage/asset statements, "Tax Returns" for 1040/1065/1120/K-1/tax transcripts, "Entity Docs" for entity/trust/LLC formation and governance docs, or "" for everything else borrower-level (paystub, W-2, 1099, credit report, driver license, passport, personal financial statement, resume). Use "" when property_address is non-empty.
+financials_bucket — ONLY set when property_address is empty (borrower-level document): return "Bank Statements" for bank/brokerage/asset statements, "Tax Returns" for 1040/1065/1120/K-1/tax transcripts, "Entity Docs" for entity/trust/LLC formation and governance docs, "Business" for Owner-User business-operating documents (balance sheet, business P&L, paystub, W-2, business license, business plan, resume — ONLY when the document is clearly tied to the borrower's operating business for an owner-user commercial deal), or "" for everything else borrower-level (paystub/W-2 NOT tied to an owner-user business, 1099, credit report, driver license, passport, personal financial statement, schedule of real estate, resume not tied to a business). Use "" when property_address is non-empty.
+
+business_entity — ONLY set when financials_bucket is "Business": the operating business/entity name this document belongs to (e.g. "Main St Auto Repair", "Smith Dental Group"). Extract from the document itself (letterhead, business license, entity name in the P&L/balance sheet). If you cannot identify a specific business name, use "" and the document will fall back to the general + Financials folder instead of a business-specific one.
 
 file_name — a clean filename ending in .pdf, following PSC's exact naming convention by document type. Street addresses are street only — never city/state/zip.
 
@@ -324,6 +329,26 @@ file_name — a clean filename ending in .pdf, following PSC's exact naming conv
     [Doc Type] - [Entity Name].pdf
     Example: EIN Letter - Main St LLC.pdf
     Example: Operating Agreement - Main St LLC.pdf
+
+  Business — Owner-User (financials_bucket = "Business"):
+    [Doc Type] - [Year or Date].pdf  (entity name is implied by the Business - [Entity Name] folder itself, don't repeat it in the filename)
+    Example: Balance Sheet - 2024.pdf
+    Example: P&L - 2024.pdf
+    Example: Paystub - [MM-DD-YY].pdf
+    Example: W-2 - 2024.pdf
+    Example: Business License.pdf
+    Example: Business Plan.pdf
+    Example: Resume - [Borrower Name].pdf
+
+  Property Info — Construction docs (category = "Property Info"):
+    Contractor Agreement - [Street Address].pdf
+    Contractors License - [Contractor Name].pdf
+    Plans - [Street Address].pdf
+    Construction Budget - [Street Address].pdf
+
+  Property Info — Mortgage Statements (category = "Property Info"):
+    Mortgage Statement - [Lender] -[Last4] - [Month Year].pdf
+    Example: Mortgage Statement - Chase -1234 - August 2026.pdf
 
   Property Info:
     Rent Roll - [Month Year].pdf
@@ -350,13 +375,14 @@ file_name — a clean filename ending in .pdf, following PSC's exact naming conv
   Other borrower-level docs (financials_bucket = ""):
     [Doc Type].pdf  or  [Doc Type] - [Date].pdf
     Example: Personal Financial Statement.pdf
+    Example: Schedule of Real Estate.pdf
     Example: Driver License.pdf
     Example: Credit Report - Equifax.pdf"""
 
 # ── Routing safety net (keyword override on top of the AI) ──
 def classify_document(doc_type, file_name, ai_property_address, ai_category,
-                       ai_form_status, ai_financials_bucket):
-    """Returns (property_address, category, form_status, financials_bucket).
+                       ai_form_status, ai_financials_bucket, ai_business_entity=""):
+    """Returns (property_address, category, form_status, financials_bucket, business_entity).
     Empty property_address means the document belongs under the borrower-level
     '+ Financials' or '+ Entity Docs' folder instead of any property."""
     blob = f"{doc_type} {file_name}".lower()
@@ -370,26 +396,42 @@ def classify_document(doc_type, file_name, ai_property_address, ai_category,
               "schedule c", "1099"]
     bank_kw = ["bank statement", "asset statement", "brokerage statement",
                "checking", "savings", "money market", "assets - "]
+    # Docs that CAN belong to an Owner-User operating business — only routed
+    # to the Business subfolder when the AI identified a business_entity;
+    # otherwise they fall through to the generic borrower-level keywords below.
+    business_capable_kw = [
+        "balance sheet", "business license", "business plan",
+        "paystub", "pay stub", "payroll", "w-2", "w2 ", "resume",
+    ]
     other_borrower_kw = [
         "paystub", "pay stub", "payroll", "w-2", "w2 ", "voe", "wvoe",
         "p&l - ", "profit and loss", "1095", "credit report", "driver license",
-        "drivers license", "passport", "personal financial statement", "resume",
-        "background",
+        "drivers license", "passport", "personal financial statement",
+        "schedule of real estate", "resume", "background",
     ]
 
     if any(k in blob for k in entity_kw):
-        return "", "", "", "Entity Docs"
+        return "", "", "", "Entity Docs", ""
     if any(k in blob for k in tax_kw):
-        return "", "", "", "Tax Returns"
+        return "", "", "", "Tax Returns", ""
     if any(k in blob for k in bank_kw):
-        return "", "", "", "Bank Statements"
+        return "", "", "", "Bank Statements", ""
+
+    # Owner-User business docs — only when the AI confidently named a business
+    # entity AND the doc type is one that can plausibly belong to a business.
+    business_entity = (ai_business_entity or "").strip()
+    if (ai_financials_bucket == "Business" and business_entity
+            and any(k in blob for k in business_capable_kw)):
+        return "", "", "", "Business", business_entity
+
     if any(k in blob for k in other_borrower_kw):
-        return "", "", "", ""
+        return "", "", "", "", ""
 
     property_address = (ai_property_address or "").strip().strip(",")
     if not property_address:
-        bucket = ai_financials_bucket if ai_financials_bucket in (FINANCIALS_BUCKETS + ["Entity Docs"]) else ""
-        return "", "", "", bucket
+        bucket = ai_financials_bucket if ai_financials_bucket in (FINANCIALS_BUCKETS + ["Entity Docs", "Business"]) else ""
+        entity = business_entity if bucket == "Business" else ""
+        return "", "", "", bucket, entity
 
     category = ai_category if ai_category in PROPERTY_SUBFOLDERS else ""
     if not category:
@@ -400,10 +442,15 @@ def classify_document(doc_type, file_name, ai_property_address, ai_category,
                      "preliminary title", "insurance", "hoi ", "homeowners insurance"]
         lender_kw = ["financing quote", "lender form", "loan approval",
                      "term sheet", "line of credit", "loc statement", "heloc"]
+        construction_kw = ["contractor agreement", "contractor's license",
+                            "contractors license", "construction budget",
+                            "construction contract", "building plans"]
         if any(k in blob for k in esc_kw):
             category = "Escrow, Title, Insurance"
         elif any(k in blob for k in lender_kw):
             category = "Lender Forms"
+        elif any(k in blob for k in construction_kw):
+            category = "Property Info"
         else:
             category = DEFAULT_PROPERTY_SUBFOLDER
 
@@ -411,7 +458,7 @@ def classify_document(doc_type, file_name, ai_property_address, ai_category,
     if category == "Lender Forms":
         form_status = ai_form_status if ai_form_status in LENDER_FORMS_SUBFOLDERS else "Unsigned"
 
-    return property_address, category, form_status, ""
+    return property_address, category, form_status, "", ""
 
 def _normalize_address(s):
     """Loose match key for property folder names — ignores case, punctuation,
@@ -421,7 +468,7 @@ def _normalize_address(s):
 # ── Filename fallback ────────────────────────────────────────
 def parse_filename_fallback(filename):
     return {"doc_type": "unknown", "file_name": os.path.basename(filename), "property_address": "",
-            "category": "", "form_status": "", "financials_bucket": ""}
+            "category": "", "form_status": "", "financials_bucket": "", "business_entity": ""}
 
 # ── Claude label call ────────────────────────────────────────
 def _call_claude_label_content(content_blocks):
@@ -877,10 +924,11 @@ def label_and_save():
         for ch in '/\\:*?"<>|':
             file_name = file_name.replace(ch, "-")
 
-        property_address, category, form_status, financials_bucket = classify_document(
+        property_address, category, form_status, financials_bucket, business_entity = classify_document(
             label.get("doc_type", ""), file_name,
             label.get("property_address", ""), label.get("category", ""),
             label.get("form_status", ""), label.get("financials_bucket", ""),
+            label.get("business_entity", ""),
         )
 
         if mode == "lead":
@@ -918,6 +966,8 @@ def label_and_save():
                 property_folder = ""
                 if financials_bucket == "Entity Docs":
                     dest_dir = f"{base}/{borrower}/{ENTITY_DOCS_FOLDER}"
+                elif financials_bucket == "Business" and business_entity:
+                    dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}/{BUSINESS_SUBFOLDER_PREFIX}{business_entity}"
                 elif financials_bucket in FINANCIALS_BUCKETS:
                     dest_dir = f"{base}/{borrower}/{FINANCIALS_FOLDER}/{financials_bucket}"
                 else:
