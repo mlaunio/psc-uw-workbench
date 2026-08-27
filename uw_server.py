@@ -1096,18 +1096,25 @@ def label_and_save():
         )
 
         if mode == "lead":
-            # Quote-stage lead/referral — flat under the referring partner or
-            # prospect's name, with no + Financials / + Entity Docs / category
-            # split, since the quote requester isn't necessarily the buyer and
-            # the file structure doesn't need to be as formal yet.
+            # Quote-stage lead/referral — same Due Diligence / Escrow / Lender
+            # Forms / Lines of Credit / Property Info split as a confirmed
+            # client, just rooted under + Financing Quotes/<name> instead of
+            # the client's own folder. No + Financials / + Entity Docs here
+            # since a lead doesn't have that borrower-level structure yet —
+            # borrower-level docs (no property detected) just sit flat in
+            # the prospect's root folder.
             parent_path = f"{base}/{LEADS_ROOT}/{borrower}"
             if property_address:
                 property_folder = dbx_resolve_property_folder(token, parent_path, property_address)
-                dest_dir = f"{parent_path}/{property_folder}"
+                if category == "Lender Forms":
+                    dest_dir = f"{parent_path}/{property_folder}/Lender Forms/{form_status or 'Unsigned'}"
+                else:
+                    dest_dir = f"{parent_path}/{property_folder}/{category}"
+                routed_label = dest_dir[len(f"{base}/"):]
             else:
                 property_folder = ""
                 dest_dir = parent_path
-            routed_label = f"{LEADS_ROOT}/{borrower}" + (f"/{property_folder}" if property_folder else "")
+                routed_label = f"{LEADS_ROOT}/{borrower}"
 
         else:
             # Confirmed client — full Financials / Entity Docs / Property
