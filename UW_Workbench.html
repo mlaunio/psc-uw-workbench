@@ -732,8 +732,15 @@
               <div style="font-size:10.5px;color:var(--ink-muted);margin-top:7px;line-height:1.4;">Never auto-fills SSN, EIN, or other sensitive IDs — those stay blank for manual entry even on forms that have a field for one.</div>
             </div>
 
+            <div style="margin-bottom:8px;">
+              <label style="font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-muted);font-weight:600;display:block;margin-bottom:5px;">Lender Folder (from Dropbox)</label>
+              <select id="lr-folder-select" onchange="lrLoadFormsForFolder(this.value)" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;font-family:inherit;background:#fff;color:var(--ink);">
+                <option value="">Loading folders…</option>
+              </select>
+            </div>
+
             <div id="lr-forms-list" style="display:flex;flex-direction:column;gap:6px;max-height:280px;overflow-y:auto;">
-              <div style="font-size:12px;color:var(--ink-muted);padding:8px;">Select a lender to load its forms…</div>
+              <div style="font-size:12px;color:var(--ink-muted);padding:8px;">Pick a lender folder above to load its forms…</div>
             </div>
           </div>
         </div>
@@ -1387,22 +1394,9 @@ saveBtn.addEventListener('click', async () => {
 (function() {
   let lrMessages = [];
   let lrActiveLender = 'Chase Bank';
-  let lrFormsCache = {}; // { folderName: [ {name, ext, fillable}, ... ] }
-
-  // Display name (sidebar) -> actual Dropbox subfolder under
-  // CLAUDE AI/Lender Forms Updated/. Lenders with no folder yet
-  // (forms not collected) are simply absent from this map.
-  const LENDER_FORMS_FOLDER = {
-    'Axos Bank': 'Axos Form',
-    'Chase Bank': null, // no forms folder yet
-    'Mission Federal CU': 'MFCU',
-    'Financial Partners CU': 'FPCU Forms',
-    'American First CU': 'AFCU',
-    'Malaga Bank': 'Malaga Bank',
-    'Mechanics Bank': 'Mechanics Bank',
-    // CVB Frontwave forms live under this folder name even though the
-    // sidebar may list the lender differently — add more as confirmed.
-  };
+  let lrFormsCache = {};      // { folderName: [ {name, ext, fillable}, ... ] }
+  let lrFolderList = [];      // actual subfolder names from Dropbox, loaded once
+  let lrFolderListLoaded = false;
 
   window.lrSelect = function(el, name, cat, contact, fees, losspayee, confirmed) {
     document.querySelectorAll('.lr-item').forEach(i => i.classList.remove('active'));
@@ -1437,16 +1431,54 @@ saveBtn.addEventListener('click', async () => {
     chat.innerHTML = '';
     lrAddMsg('ai', `Switched to <strong>${name}</strong>. Ask me anything about their fees, loss payee, contacts, or submission requirements.`);
 
-    lrLoadFormsForLender(name);
+    // Best-effort auto-select a matching folder in the dropdown (loose
+    // match on name), but the dropdown itself always reflects what's
+    // actually in Dropbox — never a hardcoded lender→folder guess.
+    lrAutoSelectFolder(name);
   };
 
-  function lrLoadFormsForLender(name) {
-    const folder = LENDER_FORMS_FOLDER[name];
+  async function lrEnsureFolderList() {
+    if (lrFolderListLoaded) return;
+    const select = document.getElementById('lr-folder-select');
+    try {
+      const resp = await fetch(`${SERVER}/list-lender-form-folders`);
+      const data = await resp.json();
+      lrFolderList = (data.ok && Array.isArray(data.folders)) ? data.folders : [];
+      lrFolderListLoaded = true;
+    } catch (e) {
+      lrFolderList = [];
+    }
+    select.innerHTML = lrFolderList.length
+      ? `<option value="">— pick a folder —</option>` + lrFolderList.map(f => `<option value="${f.replace(/"/g,'&quot;')}">${f}</option>`).join('')
+      : `<option value="">No folders found</option>`;
+  }
+
+  async function lrAutoSelectFolder(lenderName) {
+    await lrEnsureFolderList();
+    const select = document.getElementById('lr-folder-select');
+    const nameNorm = lenderName.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const match = lrFolderList.find(f => {
+      const fNorm = f.toLowerCase().replace(/[^a-z0-9]/g, '');
+      return fNorm.includes(nameNorm) || nameNorm.includes(fNorm);
+    });
+    if (match) {
+      select.value = match;
+      lrLoadFormsForFolder(match);
+    } else {
+      select.value = '';
+      const listEl = document.getElementById('lr-forms-list');
+      const countEl = document.getElementById('lr-forms-count');
+      listEl.innerHTML = '<div style="font-size:12px;color:var(--ink-muted);padding:8px;">No matching folder found automatically — pick one from the dropdown above if forms exist under a different name.</div>';
+      countEl.textContent = '';
+    }
+  }
+
+  window.lrLoadFormsForFolder = function(folder) {
     const listEl = document.getElementById('lr-forms-list');
     const countEl = document.getElementById('lr-forms-count');
 
     if (!folder) {
-      listEl.innerHTML = '<div style="font-size:12px;color:var(--ink-muted);padding:8px;">No forms collected yet for this lender.</div>';
+      listEl.innerHTML = '<div style="font-size:12px;color:var(--ink-muted);padding:8px;">Pick a lender folder above to load its forms…</div>';
       countEl.textContent = '';
       return;
     }
@@ -1478,7 +1510,7 @@ saveBtn.addEventListener('click', async () => {
       .then(r => r.json())
       .then(data => render((data.ok && data.forms) ? data.forms : []))
       .catch(() => { listEl.innerHTML = '<div style="font-size:12px;color:#b23;padding:8px;">Could not load forms.</div>'; countEl.textContent = ''; });
-  }
+  };
 
   window.lrToggleForms = function() {
     const body = document.getElementById('lr-forms-body');
@@ -1486,7 +1518,12 @@ saveBtn.addEventListener('click', async () => {
     const open = body.style.display !== 'none';
     body.style.display = open ? 'none' : 'block';
     chevron.textContent = open ? '▸' : '▾';
-    if (!open) lrLoadFormsForLender(lrActiveLender);
+    if (!open) {
+      lrEnsureFolderList().then(() => {
+        const select = document.getElementById('lr-folder-select');
+        if (!select.value) lrAutoSelectFolder(lrActiveLender);
+      });
+    }
   };
 
   window.lrDownloadForm = async function(folder, filename, fill) {

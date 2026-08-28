@@ -1570,6 +1570,19 @@ def fill_sreo_xlsx(xlsx_bytes: bytes, cell_map: dict, deal_info: dict) -> bytes:
         return xlsx_bytes
 
 
+@app.route("/list-lender-form-folders", methods=["GET"])
+def list_lender_form_folders():
+    """List every subfolder under Lender Forms Updated/ — this drives the
+    Lender Forms dropdown directly from what's actually in Dropbox, rather
+    than a hardcoded lender-name map that goes stale as folders are added."""
+    token = dropbox_token("team")
+    if not token:
+        return jsonify({"ok": False, "folders": [], "error": "Dropbox not configured"}), 200
+    names = dbx_list_folder_names(token, PSC_LENDER_FORMS_PATH)
+    names = sorted(names, key=lambda s: s.lower())
+    return jsonify({"ok": True, "folders": names})
+
+
 @app.route("/list-lender-forms", methods=["GET"])
 def list_lender_forms_route():
     lender = (request.args.get("lender") or "").strip()
