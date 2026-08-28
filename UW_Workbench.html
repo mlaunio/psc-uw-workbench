@@ -720,9 +720,15 @@
               </div>
               <div id="di-scan-status" style="font-size:10.5px;color:var(--ink-muted);margin-bottom:7px;display:none;"></div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                <input type="text" id="di-borrower" placeholder="Borrower / Entity name" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;">
+                <div style="position:relative;">
+                  <input type="text" id="di-borrower" placeholder="Borrower / Entity name" autocomplete="off" style="width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;box-sizing:border-box;">
+                  <div id="di-borrower-suggest" style="display:none;position:absolute;top:100%;left:0;right:0;margin-top:3px;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.08);max-height:220px;overflow-y:auto;z-index:25;"></div>
+                </div>
                 <input type="text" id="di-entity" placeholder="Legal entity (if different)" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;">
-                <input type="text" id="di-address" placeholder="Property address" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;grid-column:span 2;">
+                <div style="position:relative;grid-column:span 2;">
+                  <input type="text" id="di-address" placeholder="Property address" autocomplete="off" style="width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;box-sizing:border-box;">
+                  <div id="di-address-suggest" style="display:none;position:absolute;top:100%;left:0;right:0;margin-top:3px;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.08);max-height:220px;overflow-y:auto;z-index:24;"></div>
+                </div>
                 <select id="di-proptype" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;background:#fff;">
                   <option value="">Property type…</option>
                   <option value="multifamily">Multifamily</option>
@@ -733,7 +739,7 @@
                 <input type="text" id="di-phone" placeholder="Phone" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;">
                 <input type="text" id="di-email" placeholder="Email" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;">
               </div>
-              <div style="font-size:10.5px;color:var(--ink-muted);margin-top:7px;line-height:1.4;">"Scan Folder" reads Sizer/PFS/Loan App/SREO already in the client's Dropbox folder (borrower + property picked in Stack Files) and fills in what it finds — never SSN, EIN, or other sensitive IDs, even when one appears in a source document.</div>
+              <div style="font-size:10.5px;color:var(--ink-muted);margin-top:7px;line-height:1.4;">Borrower and Property Address are picked from existing Dropbox folders, same as Stack Files — this keeps "Scan Folder" matching a real folder every time.</div>
             </div>
 
             <div style="margin-bottom:8px;">
@@ -1527,20 +1533,112 @@ saveBtn.addEventListener('click', async () => {
         const select = document.getElementById('lr-folder-select');
         if (!select.value) lrAutoSelectFolder(lrActiveLender);
       });
-      lrCarryOverFromStackedFiles();
+      lrSeedFromStackedFiles();
     }
   };
 
-  // Pull whatever's already typed/selected in the Stack Files tab
-  // (Borrower + Property Address fields) into Deal Info, without
-  // clobbering anything the person already typed here manually.
-  function lrCarryOverFromStackedFiles() {
+  // ---------- Deal Info: Borrower typeahead (same source as Stack Files) ----------
+  let diBorrowerList = [];
+  let diBorrowerListLoaded = false;
+
+  async function diEnsureBorrowerList() {
+    if (diBorrowerListLoaded) return;
+    try {
+      const resp = await fetch(`${SERVER}/list-borrowers?account=team`);
+      const data = await resp.json();
+      diBorrowerList = (data.ok && Array.isArray(data.borrowers)) ? data.borrowers : [];
+      diBorrowerListLoaded = true;
+    } catch (e) { diBorrowerList = []; }
+  }
+
+  function diRenderBorrowerSuggestions(query) {
+    const box = document.getElementById('di-borrower-suggest');
+    const q = (query || '').trim().toLowerCase();
+    const matches = q ? diBorrowerList.filter(n => n.toLowerCase().includes(q)) : diBorrowerList;
+    if (!matches.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    box.innerHTML = matches.map(name => {
+      const safe = name.replace(/'/g, "\\'");
+      return `<div onclick="diSelectBorrower('${safe}')" style="padding:8px 10px;font-size:12px;cursor:pointer;border-bottom:1px solid #f0f0ee;" onmouseenter="this.style.background='#FAF5EC'" onmouseleave="this.style.background='#fff'">${name}</div>`;
+    }).join('');
+    box.style.display = 'block';
+  }
+
+  window.diSelectBorrower = function(name) {
+    const input = document.getElementById('di-borrower');
+    input.value = name;
+    document.getElementById('di-borrower-suggest').style.display = 'none';
+    // New borrower selected — reset and reload the property list for them.
+    document.getElementById('di-address').value = '';
+    diPropertyListLoadedFor = null;
+    diEnsurePropertyList(name);
+    input.focus();
+  };
+
+  // ---------- Deal Info: Property Address typeahead (scoped to di-borrower) ----------
+  let diPropertyList = [];
+  let diPropertyListLoadedFor = null;
+
+  async function diEnsurePropertyList(borrowerName) {
+    if (!borrowerName || diPropertyListLoadedFor === borrowerName) return;
+    try {
+      const resp = await fetch(`${SERVER}/list-properties?borrower=${encodeURIComponent(borrowerName)}&account=team`);
+      const data = await resp.json();
+      diPropertyList = (data.ok && Array.isArray(data.properties)) ? data.properties : [];
+      diPropertyListLoadedFor = borrowerName;
+    } catch (e) { diPropertyList = []; }
+  }
+
+  function diRenderPropertySuggestions(query) {
+    const box = document.getElementById('di-address-suggest');
+    const q = (query || '').trim().toLowerCase();
+    const matches = q ? diPropertyList.filter(n => n.toLowerCase().includes(q)) : diPropertyList;
+    if (!matches.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    box.innerHTML = matches.map(name => {
+      const safe = name.replace(/'/g, "\\'");
+      return `<div onclick="diSelectProperty('${safe}')" style="padding:8px 10px;font-size:12px;cursor:pointer;border-bottom:1px solid #f0f0ee;" onmouseenter="this.style.background='#FAF5EC'" onmouseleave="this.style.background='#fff'">${name}</div>`;
+    }).join('');
+    box.style.display = 'block';
+  }
+
+  window.diSelectProperty = function(name) {
+    document.getElementById('di-address').value = name;
+    document.getElementById('di-address-suggest').style.display = 'none';
+  };
+
+  document.addEventListener('DOMContentLoaded', function() {
+    const bInput = document.getElementById('di-borrower');
+    const bBox = document.getElementById('di-borrower-suggest');
+    const aInput = document.getElementById('di-address');
+    const aBox = document.getElementById('di-address-suggest');
+    if (!bInput || !aInput) return;
+
+    bInput.addEventListener('focus', async () => { await diEnsureBorrowerList(); diRenderBorrowerSuggestions(bInput.value); });
+    bInput.addEventListener('input', () => diRenderBorrowerSuggestions(bInput.value));
+
+    aInput.addEventListener('focus', () => {
+      const borrowerName = bInput.value.trim();
+      if (borrowerName) { diEnsurePropertyList(borrowerName).then(() => diRenderPropertySuggestions(aInput.value)); }
+    });
+    aInput.addEventListener('input', () => diRenderPropertySuggestions(aInput.value));
+
+    document.addEventListener('click', (e) => {
+      if (bBox && !bBox.contains(e.target) && e.target !== bInput) bBox.style.display = 'none';
+      if (aBox && !aBox.contains(e.target) && e.target !== aInput) aBox.style.display = 'none';
+    });
+  });
+
+  // Seed Deal Info's Borrower/Property from whatever's already SELECTED in
+  // Stack Files (only fills empty fields — never overwrites). This is just
+  // a starting point in the text box; the person can still open the
+  // dropdown to confirm/change it against real Dropbox folders.
+  function lrSeedFromStackedFiles() {
     const sfBorrower = document.getElementById('borrower');
     const sfProperty = document.getElementById('property');
     const diBorrower = document.getElementById('di-borrower');
     const diAddress = document.getElementById('di-address');
     if (sfBorrower && sfBorrower.value.trim() && !diBorrower.value.trim()) {
       diBorrower.value = sfBorrower.value.trim();
+      diEnsurePropertyList(diBorrower.value.trim());
     }
     if (sfProperty && sfProperty.value.trim() && !diAddress.value.trim()) {
       diAddress.value = sfProperty.value.trim();
