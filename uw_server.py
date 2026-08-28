@@ -1403,6 +1403,237 @@ def fetch_psc_needs_list() -> str:
         print(f"  ~ fetch_psc_needs_list failed: {e}")
         return ""
 
+# ── Lender Forms — list + auto-fill (proof of concept: Axos) ──
+# Forms live in /PSC Team Folder/Pacific Shore Capital/CLAUDE AI/Lender Forms Updated/<Lender>/
+# This lets the Lender Reference tab list a lender's actual forms, download
+# them blank, or auto-fill the fields we can confidently map from a small
+# "Deal Info" panel — never fabricating anything, never touching SSN/EIN
+# or other sensitive identifiers even when a field for one exists on the form.
+PSC_LENDER_FORMS_PATH = "/PSC Team Folder/Pacific Shore Capital/CLAUDE AI/Lender Forms Updated"
+
+# Deal Info keys the frontend can send: borrower_name, entity_name,
+# property_address, purchase_price, loan_amount, phone, email.
+# Field maps below are exact PDF AcroForm field names (verified against
+# the actual current form), not guesses — add a new lender/form entry
+# here once its fields have been inspected the same way, rather than
+# fuzzy-matching field names, which is how a wrong value ends up on a
+# lender submission.
+LENDER_FORM_FIELD_MAPS = {
+    ("Axos Form", "Axos Loan Application.pdf"): {
+        "borrower_name":     "Borrower Name_1",
+        "purchase_price":    "Purchase Price",
+        # Address goes on whichever property-type-specific field applies;
+        # resolved at fill time based on deal_info["property_type"].
+        "_address_fields": {
+            "commercial":  "Commercial Property Address",
+            "multifamily": "MultiFamily Residence Address",
+            "sfr":         "Single Family Home Address",
+        },
+    },
+    ("Axos Form", "1 Personal Financial Statement.pdf"): {
+        "borrower_name":      "Name",
+        "email":              "Email Address",
+        "property_address":   "Property Address Street City State",
+        # NEVER map SSN — topmostSubform[0].Page1[0].SSN[0] intentionally excluded.
+    },
+    ("Axos Form", "Deposit Application - LLC.pdf"): {
+        "entity_name":      "Business Entity Legal Title Indicate DBA name if applicable",
+        "property_address": "Business Physical Address No PO Box",
+        "phone":            "Business Phone",
+        # NEVER map Business EINSSN — intentionally excluded.
+    },
+}
+
+# SREO (Schedule of Real Estate Owned) is a spreadsheet, not an AcroForm —
+# filled by writing known cell coordinates instead of named fields.
+LENDER_SREO_CELL_MAP = {
+    ("Axos Form", "2 Schedule of Real Estate Owned.xlsx"): {
+        "sheet": "Schedule of Real Estate",
+        "borrower_cell": "B4",
+        # Each REO property occupies 2 rows (1st + 2nd mortgage), starting
+        # at row 7. Only the address/value columns are filled from
+        # deal_info["reo_properties"] if provided — otherwise left blank
+        # for manual entry, since Axos also wants ownership %, rates, etc.
+        "start_row": 7,
+        "rows_per_property": 2,
+        "col_address": "A",
+        "col_market_value": "J",
+    },
+}
+
+
+def list_lender_forms(lender_folder: str) -> list:
+    """List files in a lender's forms subfolder. Returns [] on failure."""
+    token = dropbox_token("team")
+    if not token:
+        return []
+    path = f"{PSC_LENDER_FORMS_PATH}/{lender_folder}"
+    try:
+        headers = dbx_headers(token)
+        r = requests.post(
+            "https://api.dropboxapi.com/2/files/list_folder",
+            headers=headers,
+            json={"path": path, "recursive": False, "limit": 200,
+                  "include_non_downloadable_files": False},
+            timeout=15,
+        )
+        if r.status_code != 200:
+            print(f"  ~ list_lender_forms failed ({lender_folder}): HTTP {r.status_code}")
+            return []
+        files = [e for e in r.json().get("entries", []) if e.get(".tag") == "file"]
+        out = []
+        for f in files:
+            name = f.get("name", "")
+            ext = os.path.splitext(name)[1].lower()
+            key = (lender_folder, name)
+            fillable = key in LENDER_FORM_FIELD_MAPS or key in LENDER_SREO_CELL_MAP
+            out.append({
+                "name": name,
+                "path": f.get("path_display", ""),
+                "ext": ext,
+                "fillable": fillable,
+            })
+        return sorted(out, key=lambda x: x["name"].lower())
+    except Exception as e:
+        print(f"  ~ list_lender_forms error ({lender_folder}): {e}")
+        return []
+
+
+def fill_pdf_form(pdf_bytes: bytes, field_map: dict, deal_info: dict) -> bytes:
+    """Fill a fillable PDF's AcroForm fields from deal_info using field_map.
+    Any field_map key starting with '_' is handled specially (see
+    '_address_fields' below) rather than treated as a literal field name.
+    Fields with no corresponding non-empty deal_info value are left blank —
+    never fabricated. Returns the original bytes unchanged if the fill
+    fails for any reason, so a broken map never blocks the download."""
+    try:
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        writer = PdfWriter()
+        writer.append(reader)
+
+        values = {}
+        for key, field_name in field_map.items():
+            if key.startswith("_"):
+                continue
+            val = (deal_info.get(key) or "").strip()
+            if val:
+                values[field_name] = val
+
+        # Property-type-specific address field
+        addr_fields = field_map.get("_address_fields")
+        if addr_fields:
+            prop_type = (deal_info.get("property_type") or "").strip().lower()
+            address = (deal_info.get("property_address") or "").strip()
+            target_field = addr_fields.get(prop_type)
+            if target_field and address:
+                values[target_field] = address
+
+        if values:
+            for page in writer.pages:
+                writer.update_page_form_field_values(page, values)
+
+        out = io.BytesIO()
+        writer.write(out)
+        return out.getvalue()
+    except Exception as e:
+        print(f"  ~ fill_pdf_form failed, returning original: {e}")
+        return pdf_bytes
+
+
+def fill_sreo_xlsx(xlsx_bytes: bytes, cell_map: dict, deal_info: dict) -> bytes:
+    """Fill the SREO spreadsheet's borrower cell and REO property rows from
+    deal_info. Returns original bytes unchanged on any failure."""
+    try:
+        wb = load_workbook(io.BytesIO(xlsx_bytes))
+        ws = wb[cell_map["sheet"]]
+
+        borrower_name = (deal_info.get("borrower_name") or "").strip()
+        if borrower_name:
+            ws[cell_map["borrower_cell"]] = borrower_name
+
+        reo_properties = deal_info.get("reo_properties") or []
+        row = cell_map["start_row"]
+        for prop in reo_properties:
+            addr = (prop.get("address") or "").strip()
+            value = prop.get("market_value")
+            if addr:
+                ws[f"{cell_map['col_address']}{row}"] = addr
+            if value:
+                ws[f"{cell_map['col_market_value']}{row}"] = value
+            row += cell_map["rows_per_property"]
+
+        out = io.BytesIO()
+        wb.save(out)
+        return out.getvalue()
+    except Exception as e:
+        print(f"  ~ fill_sreo_xlsx failed, returning original: {e}")
+        return xlsx_bytes
+
+
+@app.route("/list-lender-forms", methods=["GET"])
+def list_lender_forms_route():
+    lender = (request.args.get("lender") or "").strip()
+    if not lender:
+        return jsonify({"ok": False, "forms": [], "error": "lender is required"}), 200
+    forms = list_lender_forms(lender)
+    return jsonify({"ok": True, "forms": forms})
+
+
+@app.route("/download-lender-form", methods=["POST"])
+def download_lender_form():
+    """Return a form — filled if a field map exists and deal_info was sent
+    with at least one usable value, blank otherwise. Never blocks the
+    download if filling fails; falls back to the original file."""
+    if not check_auth():
+        return jsonify({"error": "Unauthorized"}), 401
+    try:
+        body = request.get_json(force=True)
+        lender = (body.get("lender") or "").strip()
+        filename = (body.get("filename") or "").strip()
+        deal_info = body.get("deal_info") or {}
+        fill = bool(body.get("fill"))
+
+        if not lender or not filename:
+            return jsonify({"error": "lender and filename are required"}), 400
+
+        token = dropbox_token("team")
+        if not token:
+            return jsonify({"error": "Dropbox not configured"}), 500
+
+        path = f"{PSC_LENDER_FORMS_PATH}/{lender}/{filename}"
+        headers = dbx_headers(token)
+        link_resp = requests.post(
+            "https://api.dropboxapi.com/2/files/get_temporary_link",
+            headers=headers, json={"path": path}, timeout=15,
+        )
+        if link_resp.status_code != 200:
+            return jsonify({"error": f"Could not fetch form: HTTP {link_resp.status_code}"}), 502
+        link = link_resp.json().get("link", "")
+        content_resp = requests.get(link, timeout=25)
+        if content_resp.status_code != 200:
+            return jsonify({"error": "Could not download form content"}), 502
+        raw = content_resp.content
+
+        ext = os.path.splitext(filename)[1].lower()
+        key = (lender, filename)
+
+        if fill and ext == ".pdf" and key in LENDER_FORM_FIELD_MAPS:
+            raw = fill_pdf_form(raw, LENDER_FORM_FIELD_MAPS[key], deal_info)
+        elif fill and ext in (".xlsx", ".xlsm") and key in LENDER_SREO_CELL_MAP:
+            raw = fill_sreo_xlsx(raw, LENDER_SREO_CELL_MAP[key], deal_info)
+        elif fill:
+            print(f"  ~ fill requested but no field map for {key} — returning blank form")
+
+        return jsonify({
+            "ok": True,
+            "filename": filename,
+            "base64": base64.b64encode(raw).decode("ascii"),
+            "filled": fill and key in (set(LENDER_FORM_FIELD_MAPS) | set(LENDER_SREO_CELL_MAP)),
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 # ── Claude system prompt: Pre-UW Analyzer (commercial) ──────
 # Rebuilt for PSC's actual business — commercial real estate purchase,
 # refinance, bridge and SBA lending against DCR/LTV — replacing the
