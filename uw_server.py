@@ -1647,6 +1647,177 @@ def download_lender_form():
         return jsonify({"error": str(e)}), 500
 
 
+# ── Scan borrower/property folder for Deal Info (auto-fill source) ──
+# Reads a handful of high-signal documents already in the client's
+# Dropbox folder (Sizer/Financing Quote, PFS, Loan Application, SREO)
+# and asks Claude to extract just the handful of fields Lender Forms
+# needs. Never extracts or returns SSN/EIN/other government IDs even
+# if visible in the source documents — those stay out of the JSON
+# entirely and the person fills them in by hand.
+DEAL_INFO_EXTRACT_SYSTEM = """You are extracting basic deal information from a small set of commercial loan documents to pre-fill a lender form. Read the provided documents and return ONLY a JSON object with exactly these keys, using an empty string for anything not clearly and confidently stated in the documents — never guess, infer, or fabricate a value:
+
+{"borrower_name": "", "entity_name": "", "property_address": "", "property_type": "", "purchase_price": "", "loan_amount": "", "phone": "", "email": ""}
+
+property_type must be exactly one of "multifamily", "commercial", "sfr", or "" if unclear from the documents.
+purchase_price and loan_amount should be plain numbers or dollar amounts as written in the source (e.g. "2,150,000" or "$2,150,000") — do not do any math or estimate a figure that isn't explicitly stated.
+
+CRITICAL: Never include, transcribe, or reference a Social Security Number, EIN, Tax ID, or any other government identification number anywhere in your response, even if one appears in the source documents. There is no field for it in the JSON above and none should be added.
+
+Return ONLY the JSON object — no prose, no markdown code fences, nothing else."""
+
+
+def _doc_priority_dealinfo(name):
+    n = name.lower()
+    if "sizer" in n or "financing quote" in n or "term sheet" in n: return 0
+    if "pfs" in n or "personal financial statement" in n: return 1
+    if "loan application" in n or "loan app" in n: return 2
+    if "sreo" in n or "schedule of real estate" in n: return 3
+    return 9
+
+
+def scan_folder_for_deal_info(borrower: str, property_address: str, account: str = "team") -> dict:
+    """Best-effort extraction of Deal Info fields from documents already in
+    the borrower's (and optionally property's) Dropbox folder. Returns a
+    dict with the 8 Deal Info keys, empty strings for anything not found.
+    Never raises — returns all-empty dict on any failure."""
+    empty = {"borrower_name": "", "entity_name": "", "property_address": "",
+             "property_type": "", "purchase_price": "", "loan_amount": "",
+             "phone": "", "email": ""}
+    try:
+        token = dropbox_token(account)
+        base = DROPBOX_BASE.get(account)
+        if not token or not base or not borrower:
+            return empty
+
+        headers = dbx_headers(token)
+        candidate_paths = [f"{base}/{borrower}"]
+        if property_address:
+            prop_folder = dbx_resolve_property_folder(token, f"{base}/{borrower}", property_address)
+            candidate_paths.append(f"{base}/{borrower}/{prop_folder}")
+
+        # Gather files from borrower root + property folder (2 levels deep)
+        all_files = []
+        for path in candidate_paths:
+            try:
+                r = requests.post(
+                    "https://api.dropboxapi.com/2/files/list_folder",
+                    headers=headers, json={"path": path, "recursive": True,
+                                            "limit": 200, "include_non_downloadable_files": False},
+                    timeout=15,
+                )
+                if r.status_code == 200:
+                    all_files.extend(e for e in r.json().get("entries", []) if e.get(".tag") == "file")
+            except Exception:
+                continue
+
+        if not all_files:
+            return empty
+
+        # Keep only doc types worth reading, prioritized, cap at 3 files
+        all_files = [f for f in all_files if _doc_priority_dealinfo(f.get("name", "")) < 9]
+        all_files.sort(key=lambda f: _doc_priority_dealinfo(f.get("name", "")))
+        all_files = all_files[:3]
+        if not all_files:
+            return empty
+
+        content = []
+        for f in all_files:
+            try:
+                link_resp = requests.post(
+                    "https://api.dropboxapi.com/2/files/get_temporary_link",
+                    headers=headers, json={"path": f["path_display"]}, timeout=10,
+                )
+                if link_resp.status_code != 200:
+                    continue
+                link = link_resp.json().get("link", "")
+                if not link:
+                    continue
+                dl = requests.get(link, timeout=20)
+                if dl.status_code != 200:
+                    continue
+                raw = dl.content
+                name = f["name"]
+                ext = os.path.splitext(name)[1].lower()
+                text = ""
+                if ext == ".pdf":
+                    text = parse_with_pypdf(raw, name) or ""
+                    text = text[:8000]
+                elif ext in (".xlsx", ".xlsm", ".xls"):
+                    text = extract_xlsx_text(raw)[:8000]
+                elif ext == ".docx":
+                    text = extract_docx_text(raw)[:8000]
+                if text.strip():
+                    content.append({"type": "text", "text": f"[Document: {name}]\n\n{text}"})
+            except Exception as e:
+                print(f"  ~ deal-info scan read failed ({f.get('name')}): {e}")
+                continue
+
+        if not content:
+            return empty
+
+        content.append({"type": "text", "text": "Extract the Deal Info JSON from the documents above."})
+
+        resp = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={"x-api-key": ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01",
+                     "content-type": "application/json"},
+            json={"model": ANTHROPIC_MODEL, "max_tokens": 500,
+                  "system": DEAL_INFO_EXTRACT_SYSTEM,
+                  "messages": [{"role": "user", "content": content}]},
+            timeout=45,
+        )
+        if resp.status_code != 200:
+            print(f"  ~ deal-info extraction API failed: HTTP {resp.status_code}")
+            return empty
+
+        result_text = ""
+        for block in resp.json().get("content", []):
+            if block.get("type") == "text":
+                result_text += block.get("text", "")
+
+        result_text = result_text.strip()
+        if result_text.startswith("```"):
+            result_text = result_text.split("```")[1]
+            if result_text.startswith("json"):
+                result_text = result_text[4:]
+        parsed = json.loads(result_text.strip())
+
+        # Hard safety net — strip anything resembling SSN/EIN keys even if
+        # the model added one against instructions.
+        for bad_key in list(parsed.keys()):
+            if any(k in bad_key.lower() for k in ["ssn", "ein", "tax id", "social security"]):
+                parsed.pop(bad_key, None)
+
+        out = dict(empty)
+        for k in out:
+            v = parsed.get(k, "")
+            out[k] = str(v).strip() if v else ""
+        return out
+
+    except Exception as e:
+        print(f"  ~ scan_folder_for_deal_info failed: {e}")
+        return empty
+
+
+@app.route("/scan-deal-info", methods=["POST"])
+def scan_deal_info_route():
+    if not check_auth():
+        return jsonify({"error": "Unauthorized"}), 401
+    try:
+        body = request.get_json(force=True)
+        borrower = (body.get("borrower") or "").strip()
+        property_address = (body.get("property_address") or "").strip()
+        account = (body.get("account") or "team").strip()
+
+        if not borrower:
+            return jsonify({"ok": False, "error": "borrower is required"}), 400
+
+        result = scan_folder_for_deal_info(borrower, property_address, account)
+        return jsonify({"ok": True, "deal_info": result})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 # ── Claude system prompt: Pre-UW Analyzer (commercial) ──────
 # Rebuilt for PSC's actual business — commercial real estate purchase,
 # refinance, bridge and SBA lending against DCR/LTV — replacing the

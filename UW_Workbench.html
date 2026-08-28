@@ -714,7 +714,11 @@
 
             <!-- Deal Info mini-form -->
             <div style="background:#FCFCFA;border:0.5px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;">
-              <div style="font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-muted);margin-bottom:8px;font-weight:600;">Deal Info — used to auto-fill supported forms</div>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+                <div style="font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-muted);font-weight:600;">Deal Info — used to auto-fill supported forms</div>
+                <button id="di-scan-btn" onclick="lrScanDealInfo()" style="font-size:10.5px;font-weight:600;color:var(--gold-deep);background:var(--gold-light);border:0.5px solid var(--gold-border);border-radius:6px;padding:4px 9px;cursor:pointer;font-family:inherit;white-space:nowrap;">↻ Scan Folder</button>
+              </div>
+              <div id="di-scan-status" style="font-size:10.5px;color:var(--ink-muted);margin-bottom:7px;display:none;"></div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                 <input type="text" id="di-borrower" placeholder="Borrower / Entity name" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;">
                 <input type="text" id="di-entity" placeholder="Legal entity (if different)" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;">
@@ -729,7 +733,7 @@
                 <input type="text" id="di-phone" placeholder="Phone" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;">
                 <input type="text" id="di-email" placeholder="Email" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;">
               </div>
-              <div style="font-size:10.5px;color:var(--ink-muted);margin-top:7px;line-height:1.4;">Never auto-fills SSN, EIN, or other sensitive IDs — those stay blank for manual entry even on forms that have a field for one.</div>
+              <div style="font-size:10.5px;color:var(--ink-muted);margin-top:7px;line-height:1.4;">"Scan Folder" reads Sizer/PFS/Loan App/SREO already in the client's Dropbox folder (borrower + property picked in Stack Files) and fills in what it finds — never SSN, EIN, or other sensitive IDs, even when one appears in a source document.</div>
             </div>
 
             <div style="margin-bottom:8px;">
@@ -1523,7 +1527,78 @@ saveBtn.addEventListener('click', async () => {
         const select = document.getElementById('lr-folder-select');
         if (!select.value) lrAutoSelectFolder(lrActiveLender);
       });
+      lrCarryOverFromStackedFiles();
     }
+  };
+
+  // Pull whatever's already typed/selected in the Stack Files tab
+  // (Borrower + Property Address fields) into Deal Info, without
+  // clobbering anything the person already typed here manually.
+  function lrCarryOverFromStackedFiles() {
+    const sfBorrower = document.getElementById('borrower');
+    const sfProperty = document.getElementById('property');
+    const diBorrower = document.getElementById('di-borrower');
+    const diAddress = document.getElementById('di-address');
+    if (sfBorrower && sfBorrower.value.trim() && !diBorrower.value.trim()) {
+      diBorrower.value = sfBorrower.value.trim();
+    }
+    if (sfProperty && sfProperty.value.trim() && !diAddress.value.trim()) {
+      diAddress.value = sfProperty.value.trim();
+    }
+  }
+
+  window.lrScanDealInfo = async function() {
+    const sfBorrower = document.getElementById('borrower');
+    const sfProperty = document.getElementById('property');
+    const borrower = (sfBorrower ? sfBorrower.value.trim() : '') || document.getElementById('di-borrower').value.trim();
+    const property = (sfProperty ? sfProperty.value.trim() : '') || document.getElementById('di-address').value.trim();
+
+    if (!borrower) {
+      alert('Pick a borrower in the Stack Files tab (or type one in Deal Info) first.');
+      return;
+    }
+
+    const btn = document.getElementById('di-scan-btn');
+    const status = document.getElementById('di-scan-status');
+    btn.disabled = true;
+    btn.textContent = '↻ Scanning…';
+    status.style.display = 'block';
+    status.textContent = `Reading documents in ${borrower}'s folder…`;
+
+    try {
+      const resp = await fetch(SERVER + '/scan-deal-info', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ borrower, property_address: property, account: 'team' })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || 'scan failed');
+
+      const info = data.deal_info || {};
+      const setIfEmpty = (id, val) => {
+        const el = document.getElementById(id);
+        if (val && !el.value.trim()) el.value = val;
+      };
+      setIfEmpty('di-borrower', info.borrower_name);
+      setIfEmpty('di-entity', info.entity_name);
+      setIfEmpty('di-address', info.property_address);
+      setIfEmpty('di-purchase', info.purchase_price);
+      setIfEmpty('di-phone', info.phone);
+      setIfEmpty('di-email', info.email);
+      if (info.property_type) {
+        const sel = document.getElementById('di-proptype');
+        if (!sel.value) sel.value = info.property_type;
+      }
+
+      const foundCount = Object.values(info).filter(v => v).length;
+      status.textContent = foundCount
+        ? `✓ Found ${foundCount} field(s) from documents in the folder — review before using.`
+        : 'No matching info found in the folder — fill in manually.';
+    } catch (e) {
+      status.textContent = '⚠️ Scan failed: ' + e.message;
+    }
+    btn.disabled = false;
+    btn.textContent = '↻ Scan Folder';
   };
 
   window.lrDownloadForm = async function(folder, filename, fill) {
