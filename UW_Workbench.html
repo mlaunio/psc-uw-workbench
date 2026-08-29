@@ -716,7 +716,7 @@
             <div style="background:#FCFCFA;border:0.5px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
                 <div style="font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-muted);font-weight:600;">Deal Info — used to auto-fill supported forms</div>
-                <button id="di-scan-btn" onclick="lrScanDealInfo()" style="font-size:10.5px;font-weight:600;color:var(--gold-deep);background:var(--gold-light);border:0.5px solid var(--gold-border);border-radius:6px;padding:4px 9px;cursor:pointer;font-family:inherit;white-space:nowrap;">↻ Scan Folder</button>
+                <button id="di-scan-btn" onclick="lrScanDealInfo()" style="font-size:10.5px;font-weight:600;color:var(--gold-deep);background:var(--gold-light);border:0.5px solid var(--gold-border);border-radius:6px;padding:4px 9px;cursor:pointer;font-family:inherit;white-space:nowrap;">↻ Load Client Info</button>
               </div>
               <div id="di-scan-status" style="font-size:10.5px;color:var(--ink-muted);margin-bottom:7px;display:none;"></div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
@@ -739,7 +739,7 @@
                 <input type="text" id="di-phone" placeholder="Phone" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;">
                 <input type="text" id="di-email" placeholder="Email" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;font-size:12px;font-family:inherit;">
               </div>
-              <div style="font-size:10.5px;color:var(--ink-muted);margin-top:7px;line-height:1.4;">Borrower and Property Address are picked from existing Dropbox folders, same as Stack Files — this keeps "Scan Folder" matching a real folder every time.</div>
+              <div style="font-size:10.5px;color:var(--ink-muted);margin-top:7px;line-height:1.4;">Borrower and Property Address are picked from existing Dropbox folders, same as Stack Files. "Load Client Info" reads the client's Client Info file (CLAUDE AI/CLIENT INFO/) — a small reference file, not a re-scan of loan documents.</div>
             </div>
 
             <div style="margin-bottom:8px;">
@@ -929,7 +929,7 @@ function updateModeUI() {
     mc.style.border = '1px solid var(--line)'; mc.style.background = '#fbfcfc';
     borrowerLabel.textContent = 'Referring Partner or Prospect (Last, First)';
     borrowerInput.placeholder = 'e.g. Jabre, Emil';
-    hint.textContent = 'Files save under + Financing Quotes/<name>/<property address>/ — same Due Diligence / Escrow / Lender Forms / Lines of Credit / Property Info split as a client, since the requester may not be the eventual buyer yet.';
+    hint.textContent = 'Quote-stage save — files go flat under + Financing Quotes/<name>/<property address>, since the requester may not be the eventual buyer.';
   }
   // Borrower and property lists are scoped per mode — reset and reload.
   borrowerListLoadedForMode = null;
@@ -1659,9 +1659,9 @@ saveBtn.addEventListener('click', async () => {
     const btn = document.getElementById('di-scan-btn');
     const status = document.getElementById('di-scan-status');
     btn.disabled = true;
-    btn.textContent = '↻ Scanning…';
+    btn.textContent = '↻ Loading…';
     status.style.display = 'block';
-    status.textContent = `Reading documents in ${borrower}'s folder…`;
+    status.textContent = `Loading Client Info for ${borrower}…`;
 
     try {
       const resp = await fetch(SERVER + '/scan-deal-info', {
@@ -1690,13 +1690,13 @@ saveBtn.addEventListener('click', async () => {
 
       const foundCount = Object.values(info).filter(v => v).length;
       status.textContent = foundCount
-        ? `✓ Found ${foundCount} field(s) from documents in the folder — review before using.`
-        : 'No matching info found in the folder — fill in manually.';
+        ? `✓ Loaded ${foundCount} field(s) from the Client Info file — review before using.`
+        : 'No Client Info file found for this borrower — fill in manually.';
     } catch (e) {
       status.textContent = '⚠️ Scan failed: ' + e.message;
     }
     btn.disabled = false;
-    btn.textContent = '↻ Scan Folder';
+    btn.textContent = '↻ Load Client Info';
   };
 
   window.lrDownloadForm = async function(folder, filename, fill) {

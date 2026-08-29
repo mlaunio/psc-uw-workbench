@@ -89,6 +89,7 @@ DROPBOX_BASE = {
 # ── PSC Lender Reference path (replaces residential MKB) ─────
 PSC_LENDER_REF_PATH = "/PSC Team Folder/Pacific Shore Capital/CLAUDE AI/LENDER REFERENCE"
 PSC_PERFECT_FILES_PATH = "/PSC Team Folder/Pacific Shore Capital/CLAUDE AI/PERFECT FILES"
+PSC_CLIENT_INFO_PATH = "/PSC Team Folder/Pacific Shore Capital/CLAUDE AI/CLIENT INFO"
 PSC_CLAUDE_AI_ROOT = "/PSC Team Folder/Pacific Shore Capital/CLAUDE AI"
 
 # ── In-memory session state ───────────────────────────────────
@@ -531,22 +532,36 @@ def _call_claude_label_content(content_blocks):
     text = "".join(b.get("text","") for b in r.json().get("content",[]) if b.get("type")=="text")
     return json.loads(text.replace("```json","").replace("```","").strip())
 
-def call_claude_label(b64_small, original_filename):
+def call_claude_label(b64_small, original_filename, known_property_address=""):
     """PDFs — Claude reads the actual page images."""
+    hint = (
+        f"\n\nA property address was already selected/entered for this upload batch: \"{known_property_address}\". "
+        f"If this document's own naming convention calls for a street address in the filename (e.g. Tax Bill, Sizer, "
+        f"Financing Quote, Mortgage Statement) but the document itself doesn't clearly state one (e.g. a tax bill that "
+        f"only shows a parcel number), use this known address in the filename instead of omitting it."
+        if known_property_address else ""
+    )
     return _call_claude_label_content([
         {"type": "document",
          "source": {"type": "base64", "media_type": "application/pdf", "data": b64_small}},
         {"type": "text",
-         "text": f"Original filename: {original_filename}\nIdentify and return the JSON object only."},
+         "text": f"Original filename: {original_filename}{hint}\nIdentify and return the JSON object only."},
     ])
 
-def call_claude_label_text(extracted_text, original_filename):
+def call_claude_label_text(extracted_text, original_filename, known_property_address=""):
     """Excel/Word — Claude reads extracted text/cell content instead of page images."""
     if not (extracted_text or "").strip():
         raise RuntimeError("no extractable text")
+    hint = (
+        f"\n\nA property address was already selected/entered for this upload batch: \"{known_property_address}\". "
+        f"If this document's own naming convention calls for a street address in the filename (e.g. Tax Bill, Sizer, "
+        f"Financing Quote, Mortgage Statement) but the document itself doesn't clearly state one (e.g. a tax bill that "
+        f"only shows a parcel number), use this known address in the filename instead of omitting it."
+        if known_property_address else ""
+    )
     return _call_claude_label_content([
         {"type": "text",
-         "text": f"Original filename: {original_filename}\n\nExtracted document content:\n{extracted_text[:12000]}\n\nIdentify and return the JSON object only."},
+         "text": f"Original filename: {original_filename}{hint}\n\nExtracted document content:\n{extracted_text[:12000]}\n\nIdentify and return the JSON object only."},
     ])
 
 # ── Excel / Word text extraction ──────────────────────────────
@@ -1034,11 +1049,11 @@ def label_and_save():
         try:
             if ext == ".pdf":
                 small = normalize_pdf_for_analysis(file_bytes, max_pages=3)
-                label = call_claude_label(small, filename)
+                label = call_claude_label(small, filename, known_property_address=property_override)
             elif ext in (".xlsx", ".xlsm", ".xls"):
-                label = call_claude_label_text(extract_xlsx_text(file_bytes), filename)
+                label = call_claude_label_text(extract_xlsx_text(file_bytes), filename, known_property_address=property_override)
             elif ext == ".docx":
-                label = call_claude_label_text(extract_docx_text(file_bytes), filename)
+                label = call_claude_label_text(extract_docx_text(file_bytes), filename, known_property_address=property_override)
             else:
                 # .doc (legacy binary Word) — no reliable text extraction available;
                 # file still saves, just routed/named from the filename alone.
@@ -1098,25 +1113,20 @@ def label_and_save():
         )
 
         if mode == "lead":
-            # Quote-stage lead/referral — same Due Diligence / Escrow / Lender
-            # Forms / Lines of Credit / Property Info split as a confirmed
-            # client, just rooted under + Financing Quotes/<name> instead of
-            # the client's own folder. No + Financials / + Entity Docs here
-            # since a lead doesn't have that borrower-level structure yet —
-            # borrower-level docs (no property detected) just sit flat in
-            # the prospect's root folder.
+            # Quote-stage lead/referral — flat under the referring partner or
+            # prospect's name, with no + Financials / + Entity Docs / category
+            # split, since the quote requester isn't necessarily the buyer and
+            # the file structure doesn't need to be as formal yet.
+            # (Reverted from the 5-subfolder split — confirmed flat is correct
+            # for this mode per field testing.)
             parent_path = f"{base}/{LEADS_ROOT}/{borrower}"
             if property_address:
                 property_folder = dbx_resolve_property_folder(token, parent_path, property_address)
-                if category == "Lender Forms":
-                    dest_dir = f"{parent_path}/{property_folder}/Lender Forms/{form_status or 'Unsigned'}"
-                else:
-                    dest_dir = f"{parent_path}/{property_folder}/{category}"
-                routed_label = dest_dir[len(f"{base}/"):]
+                dest_dir = f"{parent_path}/{property_folder}"
             else:
                 property_folder = ""
                 dest_dir = parent_path
-                routed_label = f"{LEADS_ROOT}/{borrower}"
+            routed_label = f"{LEADS_ROOT}/{borrower}" + (f"/{property_folder}" if property_folder else "")
 
         else:
             # Confirmed client — full Financials / Entity Docs / Property
@@ -1647,160 +1657,207 @@ def download_lender_form():
         return jsonify({"error": str(e)}), 500
 
 
-# ── Scan borrower/property folder for Deal Info (auto-fill source) ──
-# Reads a handful of high-signal documents already in the client's
-# Dropbox folder (Sizer/Financing Quote, PFS, Loan Application, SREO)
-# and asks Claude to extract just the handful of fields Lender Forms
-# needs. Never extracts or returns SSN/EIN/other government IDs even
-# if visible in the source documents — those stay out of the JSON
-# entirely and the person fills them in by hand.
-DEAL_INFO_EXTRACT_SYSTEM = """You are extracting basic deal information from a small set of commercial loan documents to pre-fill a lender form. Read the provided documents and return ONLY a JSON object with exactly these keys, using an empty string for anything not clearly and confidently stated in the documents — never guess, infer, or fabricate a value:
+# ── Client Info (MD file per client) — Deal Info auto-fill source ──
+# Deliberately NOT an AI document scan. Each client has one small MD file
+# in CLAUDE AI/CLIENT INFO/<Borrower Name>.md — read directly, parsed with
+# plain string logic, no model call. Same idea as LENDER REFERENCE and
+# PERFECT FILES: a small structured reference file, not a live re-parse
+# of loan documents, which is what made results unpredictable before.
+#
+# Expected format (see CLIENT_INFO_TEMPLATE below for a blank starter):
+#
+#   # Client Info — Mankin, Paul
+#   ## Borrower
+#   - Entity Name: Menlo 2 SD, LLC
+#   - Phone: 619-555-0100
+#   - Email: paul@example.com
+#
+#   ## Properties
+#   ### 3877 Menlo Ave
+#   - Property Type: multifamily
+#   - Purchase Price: 2,150,000
+#   - Loan Amount: 1,585,000
+#
+# A client can have multiple ### property sections; scan_client_info
+# picks the one whose heading loosely matches the requested address (or
+# the first one, if no address was given / nothing matches).
+CLIENT_INFO_TEMPLATE = """# Client Info — {borrower}
 
-{"borrower_name": "", "entity_name": "", "property_address": "", "property_type": "", "purchase_price": "", "loan_amount": "", "phone": "", "email": ""}
+## Borrower
+- Entity Name:
+- Phone:
+- Email:
 
-property_type must be exactly one of "multifamily", "commercial", "sfr", or "" if unclear from the documents.
-purchase_price and loan_amount should be plain numbers or dollar amounts as written in the source (e.g. "2,150,000" or "$2,150,000") — do not do any math or estimate a figure that isn't explicitly stated.
-
-CRITICAL: Never include, transcribe, or reference a Social Security Number, EIN, Tax ID, or any other government identification number anywhere in your response, even if one appears in the source documents. There is no field for it in the JSON above and none should be added.
-
-Return ONLY the JSON object — no prose, no markdown code fences, nothing else."""
-
-
-def _doc_priority_dealinfo(name):
-    n = name.lower()
-    if "sizer" in n or "financing quote" in n or "term sheet" in n: return 0
-    if "pfs" in n or "personal financial statement" in n: return 1
-    if "loan application" in n or "loan app" in n: return 2
-    if "sreo" in n or "schedule of real estate" in n: return 3
-    return 9
+## Properties
+### {property_placeholder}
+- Property Type:
+- Purchase Price:
+- Loan Amount:
+"""
 
 
-def scan_folder_for_deal_info(borrower: str, property_address: str, account: str = "team") -> dict:
-    """Best-effort extraction of Deal Info fields from documents already in
-    the borrower's (and optionally property's) Dropbox folder. Returns a
-    dict with the 8 Deal Info keys, empty strings for anything not found.
-    Never raises — returns all-empty dict on any failure."""
+def _parse_client_info_md(text: str, property_address: str = "") -> dict:
+    """Parse a Client Info MD file's content into the Deal Info dict shape.
+    Plain string parsing only — no AI involved, so results are exact and
+    repeatable. Returns all-empty dict if the file doesn't match the
+    expected structure at all."""
+    empty = {"borrower_name": "", "entity_name": "", "property_address": "",
+             "property_type": "", "purchase_price": "", "loan_amount": "",
+             "phone": "", "email": ""}
+    out = dict(empty)
+
+    lines = text.splitlines()
+
+    # Title line: "# Client Info — <Borrower>"
+    for line in lines:
+        if line.strip().startswith("# "):
+            title = line.strip("# ").strip()
+            if "—" in title:
+                out["borrower_name"] = title.split("—", 1)[1].strip()
+            elif "-" in title:
+                out["borrower_name"] = title.split("-", 1)[1].strip()
+            break
+
+    def _bullet_value(line: str) -> str:
+        # "- Key: Value" -> "Value" (empty string if nothing after the colon)
+        if ":" not in line:
+            return ""
+        return line.split(":", 1)[1].strip()
+
+    section = None       # "borrower" | "properties"
+    current_prop = None  # address string of the ### block currently being read
+    properties = {}      # { address: {property_type, purchase_price, loan_amount} }
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("## "):
+            heading = stripped[3:].strip().lower()
+            section = "borrower" if heading.startswith("borrower") else (
+                       "properties" if heading.startswith("propert") else None)
+            current_prop = None
+            continue
+        if stripped.startswith("### ") and section == "properties":
+            current_prop = stripped[4:].strip()
+            properties[current_prop] = {"property_type": "", "purchase_price": "", "loan_amount": ""}
+            continue
+        if not stripped.startswith("-"):
+            continue
+
+        if section == "borrower":
+            low = stripped.lower()
+            if low.startswith("- entity name"):
+                out["entity_name"] = _bullet_value(stripped)
+            elif low.startswith("- phone"):
+                out["phone"] = _bullet_value(stripped)
+            elif low.startswith("- email"):
+                out["email"] = _bullet_value(stripped)
+        elif section == "properties" and current_prop:
+            low = stripped.lower()
+            if low.startswith("- property type"):
+                properties[current_prop]["property_type"] = _bullet_value(stripped).lower()
+            elif low.startswith("- purchase price"):
+                properties[current_prop]["purchase_price"] = _bullet_value(stripped)
+            elif low.startswith("- loan amount"):
+                properties[current_prop]["loan_amount"] = _bullet_value(stripped)
+
+    # Pick the matching property section (loose match), else the first one.
+    chosen_addr = ""
+    chosen = {}
+    if properties:
+        if property_address:
+            norm_target = re.sub(r"[^a-z0-9]", "", property_address.lower())
+            for addr, vals in properties.items():
+                norm_addr = re.sub(r"[^a-z0-9]", "", addr.lower())
+                if norm_addr and (norm_addr in norm_target or norm_target in norm_addr):
+                    chosen_addr, chosen = addr, vals
+                    break
+        if not chosen:
+            chosen_addr, chosen = next(iter(properties.items()))
+
+    out["property_address"] = chosen_addr
+    out["property_type"] = chosen.get("property_type", "")
+    out["purchase_price"] = chosen.get("purchase_price", "")
+    out["loan_amount"] = chosen.get("loan_amount", "")
+
+    return out
+
+
+def fetch_client_info(borrower: str, property_address: str = "", account: str = "team") -> dict:
+    """Fetch and parse <Borrower>.md from CLAUDE AI/CLIENT INFO/. Tries an
+    exact filename match first, then a loose match against every .md file
+    in the folder (in case of minor spelling/punctuation differences).
+    Returns an all-empty dict if no file matches or on any failure —
+    never raises, never blocks the Lender Forms flow."""
     empty = {"borrower_name": "", "entity_name": "", "property_address": "",
              "property_type": "", "purchase_price": "", "loan_amount": "",
              "phone": "", "email": ""}
     try:
         token = dropbox_token(account)
-        base = DROPBOX_BASE.get(account)
-        if not token or not base or not borrower:
+        if not token or not borrower:
             return empty
-
         headers = dbx_headers(token)
-        candidate_paths = [f"{base}/{borrower}"]
-        if property_address:
-            prop_folder = dbx_resolve_property_folder(token, f"{base}/{borrower}", property_address)
-            candidate_paths.append(f"{base}/{borrower}/{prop_folder}")
 
-        # Gather files from borrower root + property folder (2 levels deep)
-        all_files = []
-        for path in candidate_paths:
-            try:
-                r = requests.post(
-                    "https://api.dropboxapi.com/2/files/list_folder",
-                    headers=headers, json={"path": path, "recursive": True,
-                                            "limit": 200, "include_non_downloadable_files": False},
-                    timeout=15,
-                )
-                if r.status_code == 200:
-                    all_files.extend(e for e in r.json().get("entries", []) if e.get(".tag") == "file")
-            except Exception:
-                continue
-
-        if not all_files:
-            return empty
-
-        # Keep only doc types worth reading, prioritized, cap at 3 files
-        all_files = [f for f in all_files if _doc_priority_dealinfo(f.get("name", "")) < 9]
-        all_files.sort(key=lambda f: _doc_priority_dealinfo(f.get("name", "")))
-        all_files = all_files[:3]
-        if not all_files:
-            return empty
-
-        content = []
-        for f in all_files:
-            try:
-                link_resp = requests.post(
-                    "https://api.dropboxapi.com/2/files/get_temporary_link",
-                    headers=headers, json={"path": f["path_display"]}, timeout=10,
-                )
-                if link_resp.status_code != 200:
-                    continue
-                link = link_resp.json().get("link", "")
-                if not link:
-                    continue
-                dl = requests.get(link, timeout=20)
-                if dl.status_code != 200:
-                    continue
-                raw = dl.content
-                name = f["name"]
-                ext = os.path.splitext(name)[1].lower()
-                text = ""
-                if ext == ".pdf":
-                    text = parse_with_pypdf(raw, name) or ""
-                    text = text[:8000]
-                elif ext in (".xlsx", ".xlsm", ".xls"):
-                    text = extract_xlsx_text(raw)[:8000]
-                elif ext == ".docx":
-                    text = extract_docx_text(raw)[:8000]
-                if text.strip():
-                    content.append({"type": "text", "text": f"[Document: {name}]\n\n{text}"})
-            except Exception as e:
-                print(f"  ~ deal-info scan read failed ({f.get('name')}): {e}")
-                continue
-
-        if not content:
-            return empty
-
-        content.append({"type": "text", "text": "Extract the Deal Info JSON from the documents above."})
-
-        resp = requests.post(
-            "https://api.anthropic.com/v1/messages",
-            headers={"x-api-key": ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01",
-                     "content-type": "application/json"},
-            json={"model": ANTHROPIC_MODEL, "max_tokens": 500,
-                  "system": DEAL_INFO_EXTRACT_SYSTEM,
-                  "messages": [{"role": "user", "content": content}]},
-            timeout=45,
+        exact_path = f"{PSC_CLIENT_INFO_PATH}/{borrower}.md"
+        link_resp = requests.post(
+            "https://api.dropboxapi.com/2/files/get_temporary_link",
+            headers=headers, json={"path": exact_path}, timeout=10,
         )
-        if resp.status_code != 200:
-            print(f"  ~ deal-info extraction API failed: HTTP {resp.status_code}")
-            return empty
+        text = None
+        if link_resp.status_code == 200:
+            link = link_resp.json().get("link", "")
+            if link:
+                dl = requests.get(link, timeout=15)
+                if dl.status_code == 200 and not dl.text.strip().startswith("<"):
+                    text = dl.text
 
-        result_text = ""
-        for block in resp.json().get("content", []):
-            if block.get("type") == "text":
-                result_text += block.get("text", "")
+        if text is None:
+            # Loose match — list the folder and find the closest filename.
+            list_resp = requests.post(
+                "https://api.dropboxapi.com/2/files/list_folder",
+                headers=headers, json={"path": PSC_CLIENT_INFO_PATH, "recursive": False,
+                                        "limit": 500, "include_non_downloadable_files": False},
+                timeout=15,
+            )
+            if list_resp.status_code != 200:
+                return empty
+            norm_target = re.sub(r"[^a-z0-9]", "", borrower.lower())
+            best = None
+            for e in list_resp.json().get("entries", []):
+                if e.get(".tag") != "file" or not e.get("name", "").endswith(".md"):
+                    continue
+                stem = os.path.splitext(e["name"])[0]
+                norm_stem = re.sub(r"[^a-z0-9]", "", stem.lower())
+                if norm_stem == norm_target or norm_stem in norm_target or norm_target in norm_stem:
+                    best = e
+                    break
+            if not best:
+                return empty
+            link_resp2 = requests.post(
+                "https://api.dropboxapi.com/2/files/get_temporary_link",
+                headers=headers, json={"path": best["path_display"]}, timeout=10,
+            )
+            if link_resp2.status_code != 200:
+                return empty
+            link2 = link_resp2.json().get("link", "")
+            if not link2:
+                return empty
+            dl2 = requests.get(link2, timeout=15)
+            if dl2.status_code != 200 or dl2.text.strip().startswith("<"):
+                return empty
+            text = dl2.text
 
-        result_text = result_text.strip()
-        if result_text.startswith("```"):
-            result_text = result_text.split("```")[1]
-            if result_text.startswith("json"):
-                result_text = result_text[4:]
-        parsed = json.loads(result_text.strip())
-
-        # Hard safety net — strip anything resembling SSN/EIN keys even if
-        # the model added one against instructions.
-        for bad_key in list(parsed.keys()):
-            if any(k in bad_key.lower() for k in ["ssn", "ein", "tax id", "social security"]):
-                parsed.pop(bad_key, None)
-
-        out = dict(empty)
-        for k in out:
-            v = parsed.get(k, "")
-            out[k] = str(v).strip() if v else ""
-        return out
+        return _parse_client_info_md(text, property_address)
 
     except Exception as e:
-        print(f"  ~ scan_folder_for_deal_info failed: {e}")
+        print(f"  ~ fetch_client_info failed ({borrower}): {e}")
         return empty
 
 
 @app.route("/scan-deal-info", methods=["POST"])
 def scan_deal_info_route():
+    """Kept the same route name/shape the frontend already calls — now
+    backed by the deterministic Client Info MD file instead of an AI
+    document scan."""
     if not check_auth():
         return jsonify({"error": "Unauthorized"}), 401
     try:
@@ -1812,8 +1869,9 @@ def scan_deal_info_route():
         if not borrower:
             return jsonify({"ok": False, "error": "borrower is required"}), 400
 
-        result = scan_folder_for_deal_info(borrower, property_address, account)
-        return jsonify({"ok": True, "deal_info": result})
+        result = fetch_client_info(borrower, property_address, account)
+        found = any(result.values())
+        return jsonify({"ok": True, "deal_info": result, "source": "client_info_file" if found else "not_found"})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
 
