@@ -785,7 +785,11 @@
       </div>
 
       <div class="section-eyebrow" style="margin-bottom:10px;">Rent Roll (unit type breakdown)</div>
-      <div id="sz-rentroll-table" style="margin-bottom:18px;"></div>
+      <div id="sz-rentroll-table" style="margin-bottom:14px;"></div>
+
+      <div id="sz-flagged-units" style="display:none;background:#FFF4E5;border:0.5px solid #F0C888;border-radius:8px;padding:10px 12px;font-size:12px;color:#8a5a1a;margin-bottom:18px;"></div>
+
+      <div id="sz-taxbill-info" style="display:none;background:#EDF7F0;border:0.5px solid #B8DEC4;border-radius:8px;padding:10px 12px;font-size:12px;color:#2d5f3d;margin-bottom:18px;"></div>
 
       <div class="section-eyebrow" style="margin-bottom:10px;">Expense Categorization <span style="font-weight:400;color:var(--ink-muted);">— click a category to see the source P&L line(s)</span></div>
       <div id="sz-expense-table" style="margin-bottom:14px;"></div>
@@ -1664,6 +1668,30 @@ saveBtn.addEventListener('click', async () => {
             </tr>
           `).join('')}
         </table>`;
+    }
+
+    // Flagged units — possible comped/staff units, low-rent outliers
+    const flagged = r.flagged_units || [];
+    const flaggedEl = document.getElementById('sz-flagged-units');
+    if (flagged.length) {
+      flaggedEl.style.display = 'block';
+      flaggedEl.innerHTML = '<strong>⚠️ Flagged units — review before finalizing:</strong><br>' +
+        flagged.map(f => `Unit ${f.unit || '?'} (${f.unit_type || ''}): stated rent $${f.stated_rent || 0} — bucket average excluding this unit: $${(f.bucket_avg_excluding || 0).toFixed ? f.bucket_avg_excluding.toFixed(2) : f.bucket_avg_excluding}. ${f.note || ''}`).join('<br><br>');
+    } else {
+      flaggedEl.style.display = 'none';
+    }
+
+    // Tax bill info — shown for manual entry into G27/G28, never auto-filled
+    const taxRate = r.tax_mill_rate;
+    const taxAssess = r.tax_special_assessments;
+    const taxEl = document.getElementById('sz-taxbill-info');
+    if (taxRate || taxAssess) {
+      taxEl.style.display = 'block';
+      taxEl.innerHTML = '<strong>📋 Tax bill found — enter manually in Excel (not auto-filled):</strong><br>' +
+        (taxRate ? `Mill rate → <code>G27</code>: ${taxRate}<br>` : '') +
+        (taxAssess ? `Special assessments / fixed charges → add to <code>G28</code>: ${taxAssess}` : '');
+    } else {
+      taxEl.style.display = 'none';
     }
 
     // Expense table

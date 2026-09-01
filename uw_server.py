@@ -1454,7 +1454,7 @@ SIZER_EXPENSE_ROWS = {
 SIZER_UNIT_TYPE_ROWS = {"studio": 6, "1bdrm": 7, "2bdrm": 8, "3bdrm": 9}
 SIZER_EXTRA_UNIT_ROWS = [10, 11, 12, 13, 14, 15]  # for unit types beyond the 4 standard ones
 
-SIZER_CATEGORIZE_SYSTEM = """You are helping a commercial mortgage processor at Pacific Shore Capital prepare inputs for their underwriting "Sizer" spreadsheet. You will be given a multifamily property's Profit & Loss statement and Rent Roll. Your job has two parts — both require showing your work, not just a final number.
+SIZER_CATEGORIZE_SYSTEM = """You are helping a commercial mortgage processor at Pacific Shore Capital prepare inputs for their underwriting "Sizer" spreadsheet. You will be given a multifamily property's Profit & Loss statement, Rent Roll, and possibly a Tax Bill. Your job has several parts — all require showing your work, not just a final number.
 
 PART 1 — EXPENSE CATEGORIZATION
 The Sizer has exactly these 15 fixed expense categories. Real P&Ls often have 20-40 line items with inconsistent naming — you must map each P&L line into exactly one of these categories:
@@ -1477,6 +1477,8 @@ The Sizer has exactly these 15 fixed expense categories. Real P&Ls often have 20
 
 For EVERY P&L line you place into a category, record the exact original line text and dollar amount — this is for a human to review and correct, so never silently drop or merge lines without showing them.
 
+If a P&L line combines two categories the Sizer treats separately (e.g. a single "Gas and Electric" line, when the Sizer wants Fuel and Electric as separate categories), do NOT silently assign the whole amount to just one category. Instead, place the full amount in whichever single category is the closer fit, but explicitly flag this in that category's source_lines as combined — e.g. "Gas and Electric: $3,233.69 (combined line — P&L does not separate fuel from electric; confirm split before finalizing)" — so a human knows the number needs review, not blind trust.
+
 If a line genuinely doesn't fit any category and misc_1/misc_2 are both already used, note it separately as "unmapped" rather than forcing it somewhere wrong.
 
 PART 2 — RENT ROLL EXTRACTION
@@ -1484,14 +1486,29 @@ Real rent rolls list one row per unit (unit number, tenant, unit type, rent) rat
 
 For each bucket, report: unit count, average current monthly rent (mean of that bucket's actual current rents — use the "current rent" column, not asking/market rent, if both are present), and average unit square footage ONLY if the rent roll actually states square footage per unit. Many rent rolls do NOT include square footage — if none is present anywhere in the document, use 0 for avg_sf rather than estimating or fabricating a number. Total building square footage typically comes from an appraisal or county assessor record, not the rent roll — do not guess it.
 
+PART 3 — COMPED / STAFF UNIT DETECTION (important — do not skip this)
+Onsite managers or maintenance staff are sometimes housed in a unit at a token or reduced rent as part of their compensation. This unit's actual rent is NOT representative market income and, if silently averaged in with the rest of its unit type, understates the property's income potential.
+
+For every unit type bucket with more than one unit, compare each individual unit's rent against the others of the same type. If any single unit's rent is dramatically lower than the rest of its type (roughly less than half of the bucket's median, or an outlier obviously inconsistent with the others — e.g. $700 in a bucket where every other unit rents for $1,700+), do NOT include that unit's rent at face value in the bucket's avg_rent calculation. Instead:
+- Compute avg_rent from the remaining (non-outlier) units in that bucket only, and separately report what the excluded unit's actual rent was.
+- Add an entry to the "flagged_units" list identifying the unit number/tenant, its stated rent, the bucket average without it, and a note that this looks like a possible comped/staff unit — the person should verify whether market rent should be substituted for this unit before finalizing the Sizer inputs, since a manager unit's true economic rent is normally the market rate, not the reduced actual rent paid.
+If you're not confident a low rent is actually anomalous (e.g. it could just be a long-tenured rent-controlled tenant, common and NOT necessarily a comped unit), still flag it as "possible outlier — confirm reason" rather than silently excluding it, so the human decides either way. Never make this decision invisibly.
+
+PART 4 — TAX BILL EXTRACTION (only if a tax bill document is provided)
+If a property tax bill is among the uploaded documents, extract: the tax rate / mill rate (as a plain decimal, e.g. 0.011174 not "1.1174%"), and any special assessments, fixed charges, or Mello-Roos line items shown separately from the base tax rate (these get added on top of the rate-based calculation, not folded into it). If no tax bill was provided, leave these fields empty rather than guessing from the P&L's property tax expense line, which is a different, less precise source for this specific purpose.
+
 Also extract, if stated anywhere in the documents: property address, sponsor/applicant (guarantor) name, borrowing entity name, purchase price, loan amount requested, existing debt balance (if a refinance).
 
 OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
 {
   "property_address": "", "sponsor_name": "", "borrowing_entity": "",
   "purchase_price": "", "loan_amount_requested": "", "existing_debt": "",
+  "tax_mill_rate": "", "tax_special_assessments": "",
   "rent_roll": [
     {"unit_type": "1bdrm", "count": 0, "avg_sf": 0, "avg_rent": 0}
+  ],
+  "flagged_units": [
+    {"unit": "509 D", "unit_type": "2bdrm", "stated_rent": 700, "bucket_avg_excluding": 2088.75, "note": "Possible comped/staff unit — rent far below others of this type. Verify whether market rent should be substituted."}
   ],
   "expenses": {
     "prop_taxes":           {"amount": 0, "source_lines": ["Original P&L line: $X"]},
@@ -1513,7 +1530,7 @@ OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
   "unmapped_lines": ["any P&L line that didn't fit a category, with its amount"]
 }
 
-Use 0 (not empty string) for expense amounts with no matching P&L line. Use "" for text fields not found in the documents. Never fabricate a number that isn't traceable to a source line."""
+Use 0 (not empty string) for expense amounts and rent_roll/flagged_units numeric fields with no matching data. Use "" for text fields not found in the documents. Never fabricate a number that isn't traceable to a source line."""
 
 
 def call_claude_sizer_categorize(content_blocks: list) -> dict:
@@ -1656,7 +1673,36 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
         if amt:
             ws[f"{col}{row}"] = amt
 
-    # Rent roll — Multi Roll sheet
+    # Rent roll — THE CELLS THAT ACTUALLY DRIVE INCOME are on "Sizer - Current"
+    # itself, rows 17-25 (H=unit count, I=bed/bath label, J=current rent,
+    # K=market rent) — NOT the separate "Multi Roll" sheet. Confirmed by
+    # tracing the real formula chain: G17 (Residential GPI) = J26*12, and
+    # J26 = SUM(J17*H17 + J18*H18 + ... + J25*H25) — this sums THESE rows,
+    # not anything on Multi Roll. An earlier version of this tool filled
+    # only Multi Roll, which is disconnected from income entirely — Excel
+    # would show $0 Residential GPI and every downstream number (NOI, Max
+    # Loan, Recommended Loan) would be broken. Multi Roll is still filled
+    # too, as a secondary human-readable reference, but it is NOT what
+    # drives the calculation.
+    bed_bath_labels = {"studio": "0/1", "1bdrm": "1/1", "2bdrm": "2/1", "3bdrm": "3/1"}
+    income_row_idx = 0  # rows 17-25 = 9 available slots
+    for unit in rent_roll:
+        if income_row_idx > 8:
+            break  # only 9 rows (17-25) available on Sizer - Current
+        row = 17 + income_row_idx
+        income_row_idx += 1
+        utype_norm = (unit.get("unit_type") or "").strip().lower().replace(" ", "")
+        label = bed_bath_labels.get(utype_norm, unit.get("unit_type", ""))
+        if unit.get("count"):
+            ws[f"H{row}"] = unit["count"]
+        ws[f"I{row}"] = label
+        if unit.get("avg_rent"):
+            ws[f"J{row}"] = unit["avg_rent"]
+        # K (market rent) intentionally left blank — categorization only
+        # extracts current/actual rent, never fabricates a market estimate.
+
+    # Multi Roll — secondary reference sheet, same unit breakdown, purely
+    # for human readability. Does not feed the Sizer - Current calculation.
     ws2 = wb["Multi Roll"]
     extra_row_idx = 0
     for unit in rent_roll:
