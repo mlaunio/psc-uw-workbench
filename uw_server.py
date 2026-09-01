@@ -1412,6 +1412,310 @@ def fetch_psc_needs_list() -> str:
         print(f"  ~ fetch_psc_needs_list failed: {e}")
         return ""
 
+# ── Sizer Calculator ─────────────────────────────────────────
+# The Sizer (Sizer--Multifamily.xlsm) is PSC's own trusted underwriting
+# model — real Excel formulas Reggie already relies on (NOI → Cap Rate →
+# Value → Max Loan at DCR/LTV). The problem with having AI do a Sizer
+# end-to-end is that AI recomputing the math is a second source of error
+# on top of any P&L miscategorization — two ways for the number to be
+# wrong with no way to see which one broke.
+#
+# So this splits the job: AI only does the part that requires judgment —
+# reading a messy P&L and bucketing each line into the Sizer's fixed
+# categories, and reading a rent roll into unit-type counts — and SHOWS
+# its work (which raw P&L line went to which category) so it's reviewable
+# before anything is finalized. The actual math is never touched by AI —
+# the categorized numbers get written into the real .xlsm template, and
+# Excel's own formulas compute NOI/Value/DCR/LTV/Recommended Loan exactly
+# the way Reggie's manual process always has.
+PSC_SIZER_TEMPLATE_PATH = "/PSC Team Folder/Pacific Shore Capital/CLAUDE AI/SIZER TEMPLATE/Sizer--Multifamily.xlsm"
+
+# Cell map — verified by inspecting the actual blank template + a real
+# filled example (Acouste/Tucson). Only cells confirmed here are ever
+# written to; anything not in the loop below is fine to leave for manual
+# entry rather than guess at.
+SIZER_EXPENSE_ROWS = {
+    "prop_taxes":           28,
+    "insurance":            29,
+    "fuel":                 30,
+    "electric":             31,
+    "water_sewer":          32,
+    "trash":                33,
+    "repairs_maintenance":  34,
+    "management_fee":       35,
+    "payroll":              36,
+    "advertising":          37,
+    "legal_audit":          38,
+    "general_admin":        39,
+    "misc_1":               40,
+    "misc_2":               41,
+    "replacement_reserves": 42,
+}
+SIZER_UNIT_TYPE_ROWS = {"studio": 6, "1bdrm": 7, "2bdrm": 8, "3bdrm": 9}
+SIZER_EXTRA_UNIT_ROWS = [10, 11, 12, 13, 14, 15]  # for unit types beyond the 4 standard ones
+
+SIZER_CATEGORIZE_SYSTEM = """You are helping a commercial mortgage processor at Pacific Shore Capital prepare inputs for their underwriting "Sizer" spreadsheet. You will be given a multifamily property's Profit & Loss statement and Rent Roll. Your job has two parts — both require showing your work, not just a final number.
+
+PART 1 — EXPENSE CATEGORIZATION
+The Sizer has exactly these 15 fixed expense categories. Real P&Ls often have 20-40 line items with inconsistent naming — you must map each P&L line into exactly one of these categories:
+
+- prop_taxes (property tax, real estate tax, assessments)
+- insurance (property/hazard insurance — NOT liability alone)
+- fuel (natural gas, propane, heating fuel — NOT electric)
+- electric (electricity)
+- water_sewer (water, sewer)
+- trash (trash removal, waste hauling)
+- repairs_maintenance (R&M, general repairs, landscaping, gardening, pool/elevator maintenance, pest control, painting, cleaning/supplies)
+- management_fee (property management fee — NOT payroll)
+- payroll (on-site staff wages, resident manager, offsite manager salary — NOT the management FEE paid to a management company)
+- advertising (advertising, marketing, telephone/bank charges typically bundled with advertising line)
+- legal_audit (legal, audit, professional fees)
+- general_admin (G&A, licenses, general office/admin costs not covered elsewhere)
+- misc_1 (first unclassifiable miscellaneous line, if any)
+- misc_2 (second unclassifiable miscellaneous line, if any — rare)
+- replacement_reserves (capital reserves, replacement reserves — NOT one-time capital expenditures already itemized separately)
+
+For EVERY P&L line you place into a category, record the exact original line text and dollar amount — this is for a human to review and correct, so never silently drop or merge lines without showing them.
+
+If a line genuinely doesn't fit any category and misc_1/misc_2 are both already used, note it separately as "unmapped" rather than forcing it somewhere wrong.
+
+PART 2 — RENT ROLL EXTRACTION
+Real rent rolls list one row per unit (unit number, tenant, unit type, rent) rather than pre-aggregated totals — you must aggregate them yourself by unit type. Unit type labels vary by source ("2 Bd 1 Ba", "2BR/1BA", "2 bed", etc.) — normalize every unit into exactly one of these four buckets based on bedroom count: "studio", "1bdrm", "2bdrm", "3bdrm". If a unit type genuinely doesn't fit (e.g. 4-bedroom, or a labeled unit type you can't confidently map), use the original label as-is rather than forcing it into the wrong bucket.
+
+For each bucket, report: unit count, average current monthly rent (mean of that bucket's actual current rents — use the "current rent" column, not asking/market rent, if both are present), and average unit square footage ONLY if the rent roll actually states square footage per unit. Many rent rolls do NOT include square footage — if none is present anywhere in the document, use 0 for avg_sf rather than estimating or fabricating a number. Total building square footage typically comes from an appraisal or county assessor record, not the rent roll — do not guess it.
+
+Also extract, if stated anywhere in the documents: property address, sponsor/applicant (guarantor) name, borrowing entity name, purchase price, loan amount requested, existing debt balance (if a refinance).
+
+OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
+{
+  "property_address": "", "sponsor_name": "", "borrowing_entity": "",
+  "purchase_price": "", "loan_amount_requested": "", "existing_debt": "",
+  "rent_roll": [
+    {"unit_type": "1bdrm", "count": 0, "avg_sf": 0, "avg_rent": 0}
+  ],
+  "expenses": {
+    "prop_taxes":           {"amount": 0, "source_lines": ["Original P&L line: $X"]},
+    "insurance":            {"amount": 0, "source_lines": []},
+    "fuel":                 {"amount": 0, "source_lines": []},
+    "electric":             {"amount": 0, "source_lines": []},
+    "water_sewer":          {"amount": 0, "source_lines": []},
+    "trash":                {"amount": 0, "source_lines": []},
+    "repairs_maintenance":  {"amount": 0, "source_lines": []},
+    "management_fee":       {"amount": 0, "source_lines": []},
+    "payroll":              {"amount": 0, "source_lines": []},
+    "advertising":          {"amount": 0, "source_lines": []},
+    "legal_audit":          {"amount": 0, "source_lines": []},
+    "general_admin":        {"amount": 0, "source_lines": []},
+    "misc_1":               {"amount": 0, "source_lines": []},
+    "misc_2":               {"amount": 0, "source_lines": []},
+    "replacement_reserves": {"amount": 0, "source_lines": []}
+  },
+  "unmapped_lines": ["any P&L line that didn't fit a category, with its amount"]
+}
+
+Use 0 (not empty string) for expense amounts with no matching P&L line. Use "" for text fields not found in the documents. Never fabricate a number that isn't traceable to a source line."""
+
+
+def call_claude_sizer_categorize(content_blocks: list) -> dict:
+    """Send P&L + Rent Roll content to Claude for categorization. Returns
+    the parsed JSON dict. Raises on failure — caller decides fallback."""
+    resp = requests.post(
+        "https://api.anthropic.com/v1/messages",
+        headers={"x-api-key": ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01",
+                 "content-type": "application/json"},
+        json={"model": ANTHROPIC_MODEL, "max_tokens": 3000,
+              "system": SIZER_CATEGORIZE_SYSTEM,
+              "messages": [{"role": "user", "content": content_blocks}]},
+        timeout=60,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"Anthropic API error: HTTP {resp.status_code} — {resp.text[:300]}")
+    result_text = ""
+    for block in resp.json().get("content", []):
+        if block.get("type") == "text":
+            result_text += block.get("text", "")
+    result_text = result_text.strip()
+    if result_text.startswith("```"):
+        result_text = result_text.split("```")[1]
+        if result_text.startswith("json"):
+            result_text = result_text[4:]
+    return json.loads(result_text.strip())
+
+
+@app.route("/sizer-categorize", methods=["POST"])
+def sizer_categorize_route():
+    """Accepts P&L and Rent Roll files (base64), returns AI categorization
+    with full source-line traceability for human review before anything
+    is written into the actual Sizer spreadsheet."""
+    if not check_auth():
+        return jsonify({"error": "Unauthorized"}), 401
+    try:
+        body = request.get_json(force=True)
+        files = body.get("files") or []  # [{filename, base64}, ...]
+        if not files:
+            return jsonify({"error": "at least one file is required"}), 400
+
+        content_blocks = []
+        for f in files:
+            filename = f.get("filename", "document")
+            b64 = f.get("base64", "")
+            if not b64:
+                continue
+            file_bytes = base64.b64decode(b64)
+            ext = os.path.splitext(filename)[1].lower()
+            try:
+                if ext == ".pdf":
+                    text = parse_with_pypdf(file_bytes, filename) or ""
+                elif ext in (".xlsx", ".xlsm", ".xls"):
+                    text = extract_xlsx_text(file_bytes)
+                elif ext == ".docx":
+                    text = extract_docx_text(file_bytes)
+                else:
+                    continue
+            except Exception as e:
+                print(f"  ~ sizer-categorize: could not read {filename}: {e}")
+                continue
+            if text.strip():
+                content_blocks.append({"type": "text", "text": f"[Document: {filename}]\n\n{text[:15000]}"})
+
+        if not content_blocks:
+            return jsonify({"error": "no readable content in uploaded files"}), 400
+
+        content_blocks.append({"type": "text", "text": "Categorize the expenses and extract the rent roll per the instructions."})
+
+        result = call_claude_sizer_categorize(content_blocks)
+        return jsonify({"ok": True, "result": result})
+
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
+    """Write categorized data into the real Sizer .xlsm — property/loan
+    info, expense actuals (column C = prior full year, column D = YTD
+    current year), and rent roll unit breakdown. Preserves macros
+    (keep_vba=True) and never touches a formula cell — every cell written
+    here was confirmed blank/manual-entry by direct inspection of the
+    template, not assumed."""
+    wb = load_workbook(io.BytesIO(template_bytes), keep_vba=True, data_only=False)
+    ws = wb["Sizer - Current"]
+
+    def set_if(coord, val):
+        if val not in (None, "", 0) or (isinstance(val, (int, float)) and val != 0):
+            ws[coord] = val
+
+    set_if("B8",  data.get("property_address", ""))
+    set_if("B9",  data.get("sponsor_name", ""))
+    set_if("B10", data.get("borrowing_entity", ""))
+    set_if("C11", data.get("loan_amount_requested") or None)
+    set_if("C13", data.get("purchase_price") or None)
+    set_if("C14", data.get("existing_debt") or None)
+
+    rent_roll = data.get("rent_roll") or []
+    total_units = sum(int(u.get("count") or 0) for u in rent_roll)
+    if total_units:
+        ws["G6"] = total_units
+
+    # Building square footage — a manual override always wins, since most
+    # rent rolls don't include unit square footage at all (confirmed by
+    # inspecting a real one) and this number typically comes from an
+    # appraisal or county assessor record instead.
+    manual_sqft = data.get("mf_sqft")
+    if manual_sqft:
+        try:
+            ws["G7"] = float(str(manual_sqft).replace(",", ""))
+        except ValueError:
+            pass
+    else:
+        total_sf = sum(int(u.get("count") or 0) * float(u.get("avg_sf") or 0) for u in rent_roll)
+        if total_sf:
+            ws["G7"] = round(total_sf)
+
+    # Expense actuals — column C (prior full year), column D (current year)
+    expenses = data.get("expenses") or {}
+    # Expense actuals — column C (prior full year) or D (current year), per
+    # caller. Default is D: verified against a real completed Sizer that D
+    # is the column actually populated in practice (C sat at zero even
+    # though the blank template's header implies a prior-year use for it).
+    #
+    # NEVER write to column G. G is the "Baseline" market-rate underwriting
+    # view, and it's what the final Max Loan / Recommended Loan formulas
+    # (G51, G52, G57) actually read from — NOT the D-column actual figures.
+    # In real use, G is a mix of PSC's standard formulas (R&M, Management
+    # Fee, G&A, Replacement Reserves — all unit-count/EGI-driven) and
+    # Reggie's own manual overrides on specific lines (e.g. a real
+    # insurance quote or utility bill) when he has better data than the
+    # generic formula assumes. That's a judgment call about data quality
+    # that belongs to the underwriter, not something this tool should
+    # silently decide — D is filled as the actual/reference figure, and
+    # the person still needs to open the file and decide whether any G
+    # cells should be manually adjusted before relying on the final number.
+    col = data.get("expense_column", "D")
+    for key, row in SIZER_EXPENSE_ROWS.items():
+        amt = (expenses.get(key) or {}).get("amount", 0)
+        if amt:
+            ws[f"{col}{row}"] = amt
+
+    # Rent roll — Multi Roll sheet
+    ws2 = wb["Multi Roll"]
+    extra_row_idx = 0
+    for unit in rent_roll:
+        utype = (unit.get("unit_type") or "").strip().lower().replace(" ", "")
+        row = SIZER_UNIT_TYPE_ROWS.get(utype)
+        if not row and extra_row_idx < len(SIZER_EXTRA_UNIT_ROWS):
+            row = SIZER_EXTRA_UNIT_ROWS[extra_row_idx]
+            ws2[f"A{row}"] = unit.get("unit_type", "")
+            extra_row_idx += 1
+        if row:
+            if unit.get("count"):
+                ws2[f"C{row}"] = unit["count"]
+            if unit.get("avg_sf"):
+                ws2[f"E{row}"] = unit["avg_sf"]
+            if unit.get("avg_rent"):
+                ws2[f"G{row}"] = unit["avg_rent"]
+
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+@app.route("/sizer-generate", methods=["POST"])
+def sizer_generate_route():
+    """Fetch the blank Sizer template from Dropbox, fill it with the
+    (possibly human-corrected) categorized data, and return it — the
+    actual .xlsm with its real formulas intact, not a re-derived number."""
+    if not check_auth():
+        return jsonify({"error": "Unauthorized"}), 401
+    try:
+        body = request.get_json(force=True)
+        data = body.get("data") or {}
+        account = (body.get("account") or "team").strip()
+
+        token = dropbox_token(account)
+        if not token:
+            return jsonify({"error": "Dropbox not configured"}), 500
+
+        headers = dbx_headers(token)
+        link_resp = requests.post(
+            "https://api.dropboxapi.com/2/files/get_temporary_link",
+            headers=headers, json={"path": PSC_SIZER_TEMPLATE_PATH}, timeout=15,
+        )
+        if link_resp.status_code != 200:
+            return jsonify({"error": f"Could not fetch Sizer template — has it been uploaded to {PSC_SIZER_TEMPLATE_PATH}? (HTTP {link_resp.status_code})"}), 502
+        link = link_resp.json().get("link", "")
+        content_resp = requests.get(link, timeout=25)
+        if content_resp.status_code != 200:
+            return jsonify({"error": "Could not download Sizer template"}), 502
+
+        filled = fill_sizer_template(content_resp.content, data)
+        filename = f"Sizer - {data.get('property_address') or 'Untitled'} - {_time.strftime('%m-%d-%y')}.xlsm"
+
+        return jsonify({"ok": True, "filename": filename,
+                         "base64": base64.b64encode(filled).decode("ascii")})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 # ── Claude system prompt: Pre-UW Analyzer (commercial) ──────
 # Rebuilt for PSC's actual business — commercial real estate purchase,
 # refinance, bridge and SBA lending against DCR/LTV — replacing the

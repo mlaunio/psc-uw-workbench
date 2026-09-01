@@ -452,6 +452,11 @@
       <div class="launch-name">Lender Reference</div>
       <div class="launch-desc">Ask anything about PSC's top 20 commercial lenders — fees, loss payee, contacts, submission requirements, and insurance. Powered by the PSC Lender Reference database.</div>
     </button>
+    <button class="launch-card" onclick="enterTool('sizer')">
+      <div class="launch-num">04</div>
+      <div class="launch-name">Sizer Calculator</div>
+      <div class="launch-desc">Upload a P&L and Rent Roll — AI categorizes expenses and extracts unit data (with full source traceability for review), then fills the real Sizer spreadsheet so Excel's own formulas compute NOI, DCR, LTV, and recommended loan.</div>
+    </button>
   </div>
 
   <div class="home-foot">
@@ -472,6 +477,7 @@
     <button class="tab active" data-tab="stacked">Stacked Files</button>
     <button class="tab" data-tab="preuw">Pre-UW Analyzer</button>
     <button class="tab" data-tab="lenderref">Lender Reference</button>
+    <button class="tab" data-tab="sizer">Sizer Calculator</button>
   </div>
 
 <div class="wrap">
@@ -731,6 +737,66 @@
     </div>
   </div>
 
+  <!-- ============ SIZER CALCULATOR ============ -->
+  <div class="panel" id="panel-sizer">
+    <div class="card">
+      <div class="section-eyebrow">Upload P&L and Rent Roll</div>
+      <div style="font-size:12.5px;color:var(--ink-soft);margin-bottom:16px;line-height:1.6;">
+        AI reads the documents and categorizes each P&L expense line into the Sizer's 15 fixed categories — showing exactly which source line went where, so you can correct anything before it's used. It also extracts the rent roll unit breakdown. No math is done by AI — the real Sizer spreadsheet's own formulas compute NOI, Cap Rate, DCR, LTV, and Recommended Loan once the categorized data is written in.
+      </div>
+
+      <div class="dropzone" id="sizerDrop" style="margin-bottom:14px;">
+        <div class="big">Drop P&L and Rent Roll files here</div>
+        <div class="small">or click to browse · PDF, Excel, or Word · usually 1-2 files</div>
+      </div>
+      <input type="file" id="sizerFileInput" multiple accept=".pdf,.xlsx,.xlsm,.xls,.docx" style="display:none;">
+
+      <div id="sizerQueue" style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px;"></div>
+
+      <button id="sizerCategorizeBtn" class="btn btn-primary" style="width:100%;" onclick="sizerCategorize()">Categorize with AI</button>
+      <div id="sizerCatLog" class="log" style="display:none;margin-top:10px;"></div>
+    </div>
+
+    <div class="card" id="sizerResultsCard" style="display:none;">
+      <div class="section-eyebrow">Review Before Generating</div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;">
+        <div><label class="field-label">Property Address</label><input type="text" id="sz-address" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;"></div>
+        <div><label class="field-label">Sponsor / Applicant</label><input type="text" id="sz-sponsor" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;"></div>
+        <div><label class="field-label">Borrowing Entity</label><input type="text" id="sz-entity" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;"></div>
+        <div><label class="field-label">Loan Amount Requested</label><input type="text" id="sz-loanamt" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;"></div>
+        <div><label class="field-label">Purchase Price</label><input type="text" id="sz-price" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;"></div>
+        <div><label class="field-label">Existing Debt (if refi)</label><input type="text" id="sz-existingdebt" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;"></div>
+        <div>
+          <label class="field-label">Expense Period</label>
+          <select id="sz-expensecol" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;background:#fff;">
+            <option value="D" selected>Current year (D column) — most common</option>
+            <option value="C">Prior full year (C column)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label">MF Sq Ft <span style="font-weight:400;color:var(--ink-muted);">(from appraisal/assessor, not rent roll)</span></label>
+          <input type="text" id="sz-mfsqft" placeholder="Rent rolls rarely include this" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;">
+        </div>
+      </div>
+
+      <div style="font-size:11px;color:var(--ink-muted);margin-bottom:14px;line-height:1.5;background:#FCFCFA;border:0.5px solid var(--line);border-radius:8px;padding:8px 10px;">
+        ⚠️ This only fills the actual/reported expense figures. The Sizer's "Baseline" market-rate column (which the final Max Loan / Recommended Loan numbers are actually computed from) is left untouched — open the file in Excel and review whether any baseline lines should be manually adjusted with better data (a real insurance quote, actual utility bill, etc.) before relying on the final number.
+      </div>
+
+      <div class="section-eyebrow" style="margin-bottom:10px;">Rent Roll (unit type breakdown)</div>
+      <div id="sz-rentroll-table" style="margin-bottom:18px;"></div>
+
+      <div class="section-eyebrow" style="margin-bottom:10px;">Expense Categorization <span style="font-weight:400;color:var(--ink-muted);">— click a category to see the source P&L line(s)</span></div>
+      <div id="sz-expense-table" style="margin-bottom:14px;"></div>
+
+      <div id="sz-unmapped" style="display:none;background:#FFF4E5;border:0.5px solid #F0C888;border-radius:8px;padding:10px 12px;font-size:12px;color:#8a5a1a;margin-bottom:14px;"></div>
+
+      <button id="sizerGenerateBtn" class="btn btn-primary" style="width:100%;" onclick="sizerGenerate()">Generate Filled Sizer (.xlsm)</button>
+      <div id="sizerGenLog" class="log" style="display:none;margin-top:10px;"></div>
+    </div>
+  </div>
+
 </div>
 </div><!-- /tool-view -->
 
@@ -740,6 +806,7 @@ const TOOL_META = {
   stacked:   { num: '01', name: 'Stacked Files' },
   preuw:     { num: '02', name: 'Pre-UW Analyzer' },
   lenderref: { num: '03', name: 'Lender Reference' },
+  sizer:     { num: '04', name: 'Sizer Calculator' },
 };
 function enterTool(tabId) {
   document.getElementById('home-screen').classList.add('hidden');
@@ -1475,8 +1542,230 @@ saveBtn.addEventListener('click', async () => {
 })();
 
 // ═══════════════════════════════════════════════
-//  NEEDS LIST TAB (standalone)
+//  SIZER CALCULATOR TAB (04)
 // ═══════════════════════════════════════════════
+(function() {
+  let sizerFiles = []; // { file, name }
+  let sizerResult = null; // last categorization result from the API
+
+  const drop = document.getElementById('sizerDrop');
+  const fileInput = document.getElementById('sizerFileInput');
+  if (!drop || !fileInput) return;
+
+  drop.addEventListener('click', () => fileInput.click());
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.style.opacity = '0.7'; });
+  drop.addEventListener('dragleave', () => { drop.style.opacity = '1'; });
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    drop.style.opacity = '1';
+    addSizerFiles(e.dataTransfer.files);
+  });
+  fileInput.addEventListener('change', () => addSizerFiles(fileInput.files));
+
+  function addSizerFiles(fileList) {
+    for (const f of fileList) sizerFiles.push({ file: f, name: f.name });
+    renderSizerQueue();
+  }
+
+  function renderSizerQueue() {
+    const q = document.getElementById('sizerQueue');
+    q.innerHTML = sizerFiles.map((f, i) => `
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;background:#FCFCFA;border:0.5px solid var(--line);border-radius:8px;">
+        <span style="font-size:12.5px;color:var(--ink);">${f.name}</span>
+        <button onclick="sizerRemoveFile(${i})" style="background:none;border:none;color:var(--ink-muted);cursor:pointer;font-size:14px;">✕</button>
+      </div>
+    `).join('');
+  }
+  window.sizerRemoveFile = function(i) { sizerFiles.splice(i, 1); renderSizerQueue(); };
+
+  function sizerFileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function sizerLog(msg, cls) {
+    const el = document.getElementById('sizerCatLog');
+    el.style.display = 'block';
+    const d = document.createElement('div');
+    d.className = 'line ' + (cls || '');
+    d.textContent = msg;
+    el.appendChild(d);
+    el.scrollTop = el.scrollHeight;
+  }
+
+  window.sizerCategorize = async function() {
+    if (!sizerFiles.length) { alert('Drop at least one P&L or Rent Roll file first.'); return; }
+    const btn = document.getElementById('sizerCategorizeBtn');
+    btn.disabled = true;
+    document.getElementById('sizerCatLog').innerHTML = '';
+    sizerLog('Reading documents…', 'dim');
+
+    try {
+      const filesPayload = [];
+      for (const f of sizerFiles) {
+        const b64 = await sizerFileToBase64(f.file);
+        filesPayload.push({ filename: f.name, base64: b64 });
+      }
+      const resp = await fetch(SERVER + '/sizer-categorize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files: filesPayload })
+      });
+      const data = await resp.json();
+      if (!resp.ok || data.error) throw new Error(data.error || 'categorization failed');
+
+      sizerResult = data.result;
+      sizerLog('✓ Categorization complete — review below.', 'ok');
+      renderSizerResults(sizerResult);
+    } catch (e) {
+      sizerLog('✗ ' + e.message, 'err');
+    }
+    btn.disabled = false;
+  };
+
+  function fmtMoney(n) {
+    n = Number(n) || 0;
+    return n ? n.toLocaleString('en-US') : '';
+  }
+
+  function renderSizerResults(r) {
+    document.getElementById('sizerResultsCard').style.display = 'block';
+    document.getElementById('sz-address').value = r.property_address || '';
+    document.getElementById('sz-sponsor').value = r.sponsor_name || '';
+    document.getElementById('sz-entity').value = r.borrowing_entity || '';
+    document.getElementById('sz-loanamt').value = r.loan_amount_requested || '';
+    document.getElementById('sz-price').value = r.purchase_price || '';
+    document.getElementById('sz-existingdebt').value = r.existing_debt || '';
+
+    // Rent roll table
+    const rr = r.rent_roll || [];
+    const rrTable = document.getElementById('sz-rentroll-table');
+    if (!rr.length) {
+      rrTable.innerHTML = '<div style="font-size:12px;color:var(--ink-muted);">No rent roll data extracted.</div>';
+    } else {
+      rrTable.innerHTML = `
+        <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+          <tr style="background:var(--gold-light);">
+            <th style="text-align:left;padding:6px 8px;border:0.5px solid var(--line);">Unit Type</th>
+            <th style="text-align:right;padding:6px 8px;border:0.5px solid var(--line);">Count</th>
+            <th style="text-align:right;padding:6px 8px;border:0.5px solid var(--line);">Avg SF</th>
+            <th style="text-align:right;padding:6px 8px;border:0.5px solid var(--line);">Avg Rent</th>
+          </tr>
+          ${rr.map((u, i) => `
+            <tr>
+              <td style="padding:5px 8px;border:0.5px solid var(--line);"><input value="${u.unit_type||''}" onchange="sizerUpdateRR(${i},'unit_type',this.value)" style="width:100%;border:none;font-size:12.5px;background:transparent;"></td>
+              <td style="padding:5px 8px;border:0.5px solid var(--line);text-align:right;"><input type="number" value="${u.count||0}" onchange="sizerUpdateRR(${i},'count',this.value)" style="width:100%;border:none;text-align:right;font-size:12.5px;background:transparent;"></td>
+              <td style="padding:5px 8px;border:0.5px solid var(--line);text-align:right;"><input type="number" value="${u.avg_sf||0}" onchange="sizerUpdateRR(${i},'avg_sf',this.value)" style="width:100%;border:none;text-align:right;font-size:12.5px;background:transparent;"></td>
+              <td style="padding:5px 8px;border:0.5px solid var(--line);text-align:right;"><input type="number" value="${u.avg_rent||0}" onchange="sizerUpdateRR(${i},'avg_rent',this.value)" style="width:100%;border:none;text-align:right;font-size:12.5px;background:transparent;"></td>
+            </tr>
+          `).join('')}
+        </table>`;
+    }
+
+    // Expense table
+    const labels = {
+      prop_taxes: 'Property Taxes', insurance: 'Insurance', fuel: 'Fuel',
+      electric: 'Electric', water_sewer: 'Water / Sewer', trash: 'Trash',
+      repairs_maintenance: 'R & M', management_fee: 'Management Fee',
+      payroll: 'Payroll', advertising: 'Advertising', legal_audit: 'Legal & Audit',
+      general_admin: 'G & A', misc_1: 'Miscellaneous', misc_2: 'Miscellaneous',
+      replacement_reserves: 'Replacement Reserves',
+    };
+    const exp = r.expenses || {};
+    const expTable = document.getElementById('sz-expense-table');
+    expTable.innerHTML = `
+      <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+        <tr style="background:var(--gold-light);">
+          <th style="text-align:left;padding:6px 8px;border:0.5px solid var(--line);">Category</th>
+          <th style="text-align:right;padding:6px 8px;border:0.5px solid var(--line);">Amount</th>
+          <th style="text-align:left;padding:6px 8px;border:0.5px solid var(--line);">Source Line(s)</th>
+        </tr>
+        ${Object.keys(labels).map(key => {
+          const e = exp[key] || {};
+          const sources = (e.source_lines || []).join(' · ') || '—';
+          return `
+            <tr>
+              <td style="padding:5px 8px;border:0.5px solid var(--line);">${labels[key]}</td>
+              <td style="padding:5px 8px;border:0.5px solid var(--line);text-align:right;"><input type="number" value="${e.amount||0}" onchange="sizerUpdateExpense('${key}',this.value)" style="width:90px;border:none;text-align:right;font-size:12.5px;background:transparent;"></td>
+              <td style="padding:5px 8px;border:0.5px solid var(--line);font-size:11px;color:var(--ink-soft);">${sources}</td>
+            </tr>`;
+        }).join('')}
+      </table>`;
+
+    const unmapped = r.unmapped_lines || [];
+    const unmappedEl = document.getElementById('sz-unmapped');
+    if (unmapped.length) {
+      unmappedEl.style.display = 'block';
+      unmappedEl.innerHTML = '<strong>⚠️ Unmapped lines (not included in any category):</strong><br>' + unmapped.join('<br>');
+    } else {
+      unmappedEl.style.display = 'none';
+    }
+  }
+
+  window.sizerUpdateRR = function(i, key, val) {
+    if (!sizerResult.rent_roll) return;
+    sizerResult.rent_roll[i][key] = (key === 'unit_type') ? val : Number(val);
+  };
+  window.sizerUpdateExpense = function(key, val) {
+    if (!sizerResult.expenses[key]) sizerResult.expenses[key] = {};
+    sizerResult.expenses[key].amount = Number(val);
+  };
+
+  window.sizerGenerate = async function() {
+    if (!sizerResult) { alert('Categorize a P&L/Rent Roll first.'); return; }
+    const btn = document.getElementById('sizerGenerateBtn');
+    const logEl = document.getElementById('sizerGenLog');
+    btn.disabled = true;
+    logEl.style.display = 'block';
+    logEl.innerHTML = '';
+    const log = (m, cls) => { const d = document.createElement('div'); d.className = 'line ' + (cls||''); d.textContent = m; logEl.appendChild(d); };
+    log('Filling Sizer template…', 'dim');
+
+    const payload = {
+      ...sizerResult,
+      property_address: document.getElementById('sz-address').value,
+      sponsor_name: document.getElementById('sz-sponsor').value,
+      borrowing_entity: document.getElementById('sz-entity').value,
+      loan_amount_requested: document.getElementById('sz-loanamt').value,
+      purchase_price: document.getElementById('sz-price').value,
+      existing_debt: document.getElementById('sz-existingdebt').value,
+      expense_column: document.getElementById('sz-expensecol').value,
+      mf_sqft: document.getElementById('sz-mfsqft').value,
+    };
+
+    try {
+      const resp = await fetch(SERVER + '/sizer-generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: payload, account: 'team' })
+      });
+      const data = await resp.json();
+      if (!resp.ok || data.error) throw new Error(data.error || 'generation failed');
+
+      const byteChars = atob(data.base64);
+      const bytes = new Uint8Array(byteChars.length);
+      for (let i = 0; i < byteChars.length; i++) bytes[i] = byteChars.charCodeAt(i);
+      const blob = new Blob([bytes]);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = data.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      log('✓ Downloaded: ' + data.filename, 'ok');
+    } catch (e) {
+      log('✗ ' + e.message, 'err');
+    }
+    btn.disabled = false;
+  };
+})();
 
 // ═══════════════════════════════════════════════
 //  ESCROW EMAIL
