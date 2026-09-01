@@ -1679,7 +1679,6 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
     return out.getvalue()
 
 
-@app.route("/sizer-generate", methods=["POST"])
 def _resolve_sizer_template_path(headers) -> str:
     """Try the exact expected filename first; if that 404s/409s (wrong
     filename, or the file was uploaded under its original name), fall
@@ -1707,6 +1706,7 @@ def _resolve_sizer_template_path(headers) -> str:
     return ""
 
 
+@app.route("/sizer-generate", methods=["POST"])
 def sizer_generate_route():
     """Fetch the blank Sizer template from Dropbox, fill it with the
     (possibly human-corrected) categorized data, and return it — the
