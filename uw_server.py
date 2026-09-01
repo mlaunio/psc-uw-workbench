@@ -1680,6 +1680,33 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
 
 
 @app.route("/sizer-generate", methods=["POST"])
+def _resolve_sizer_template_path(headers) -> str:
+    """Try the exact expected filename first; if that 404s/409s (wrong
+    filename, or the file was uploaded under its original name), fall
+    back to finding any .xlsm in the SIZER TEMPLATE folder instead of
+    requiring an exact match — same pattern as the Client Info fallback."""
+    link_resp = requests.post(
+        "https://api.dropboxapi.com/2/files/get_temporary_link",
+        headers=headers, json={"path": PSC_SIZER_TEMPLATE_PATH}, timeout=15,
+    )
+    if link_resp.status_code == 200:
+        return PSC_SIZER_TEMPLATE_PATH
+
+    folder = os.path.dirname(PSC_SIZER_TEMPLATE_PATH)
+    list_resp = requests.post(
+        "https://api.dropboxapi.com/2/files/list_folder",
+        headers=headers, json={"path": folder, "recursive": False,
+                                "limit": 50, "include_non_downloadable_files": False},
+        timeout=15,
+    )
+    if list_resp.status_code != 200:
+        return ""
+    for e in list_resp.json().get("entries", []):
+        if e.get(".tag") == "file" and e.get("name", "").lower().endswith((".xlsm", ".xlsx")):
+            return e["path_display"]
+    return ""
+
+
 def sizer_generate_route():
     """Fetch the blank Sizer template from Dropbox, fill it with the
     (possibly human-corrected) categorized data, and return it — the
@@ -1696,12 +1723,17 @@ def sizer_generate_route():
             return jsonify({"error": "Dropbox not configured"}), 500
 
         headers = dbx_headers(token)
+        resolved_path = _resolve_sizer_template_path(headers)
+        if not resolved_path:
+            folder = os.path.dirname(PSC_SIZER_TEMPLATE_PATH)
+            return jsonify({"error": f"No Sizer template (.xlsm/.xlsx) found in {folder} — upload the blank template there first."}), 502
+
         link_resp = requests.post(
             "https://api.dropboxapi.com/2/files/get_temporary_link",
-            headers=headers, json={"path": PSC_SIZER_TEMPLATE_PATH}, timeout=15,
+            headers=headers, json={"path": resolved_path}, timeout=15,
         )
         if link_resp.status_code != 200:
-            return jsonify({"error": f"Could not fetch Sizer template — has it been uploaded to {PSC_SIZER_TEMPLATE_PATH}? (HTTP {link_resp.status_code})"}), 502
+            return jsonify({"error": f"Could not fetch Sizer template at {resolved_path} (HTTP {link_resp.status_code})"}), 502
         link = link_resp.json().get("link", "")
         content_resp = requests.get(link, timeout=25)
         if content_resp.status_code != 200:
