@@ -650,6 +650,12 @@
             <div class="lr-item" onclick="lrSelect(this,'Mechanics Bank','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Mechanics Bank</span></div>
             <div class="lr-item" onclick="lrSelect(this,'Golden One CU','MF Perm','Jeff Rogers · jrogers@golden1.com · (310) 780-5269','No lender fee — all costs passed to borrower (third-party)','Per-transaction only — contact Jeff Rogers at loan commitment for loss payee language',true)"><div class="lr-dot" style="background:#3D7A50;"></div><span class="lr-name">Golden One CU</span><span style="font-size:10px;color:#3D7A50;background:#EDF7F0;padding:2px 6px;border-radius:4px;">✓</span></div>
             <div class="lr-item" onclick="lrSelect(this,'Altura CU','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Altura CU</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Stanford FCU','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Stanford FCU</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'US Bank','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">US Bank</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'City First Bank','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">City First Bank</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Everbank','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Everbank</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Front Wave CU','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Front Wave CU</span></div>
+            <div class="lr-item" onclick="lrSelect(this,'Bank of Hemet','MF Perm','TBD — pending rep outreach','TBD','TBD',false)"><div class="lr-dot" style="background:var(--line);"></div><span class="lr-name">Bank of Hemet</span></div>
           </div>
           <!-- Bridge -->
           <div class="lr-group">
@@ -677,7 +683,7 @@
 
         <div style="padding:10px 12px;border-top:0.5px solid var(--line);display:flex;align-items:center;gap:7px;">
           <div style="width:6px;height:6px;border-radius:50%;background:#3D7A50;flex-shrink:0;box-shadow:0 0 5px rgba(61,122,80,.5);"></div>
-          <span style="font-size:11px;color:var(--ink-soft);flex:1;">4 confirmed · 11 pending</span>
+          <span style="font-size:11px;color:var(--ink-soft);flex:1;">4 confirmed · 21 pending</span>
           <button onclick="lrRefresh()" style="font-size:11px;color:var(--gold-deep);font-weight:600;background:none;border:none;cursor:pointer;padding:2px 6px;border-radius:5px;font-family:inherit;">↻ Sync</button>
         </div>
       </div>
@@ -778,10 +784,22 @@
           <label class="field-label">MF Sq Ft <span style="font-weight:400;color:var(--ink-muted);">(from appraisal/assessor, not rent roll)</span></label>
           <input type="text" id="sz-mfsqft" placeholder="Rent rolls rarely include this" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;">
         </div>
+        <div>
+          <label class="field-label">Transaction Type</label>
+          <select id="sz-txntype" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;background:#fff;">
+            <option value="">— select —</option>
+            <option value="purchase">Purchase</option>
+            <option value="refinance">Refinance</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label">Months Covered by P&amp;L <span style="font-weight:400;color:var(--ink-muted);">(for annualizing YTD)</span></label>
+          <input type="number" id="sz-monthscovered" value="12" min="1" max="12" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;">
+        </div>
       </div>
 
       <div style="font-size:11px;color:var(--ink-muted);margin-bottom:14px;line-height:1.5;background:#FCFCFA;border:0.5px solid var(--line);border-radius:8px;padding:8px 10px;">
-        ⚠️ This only fills the actual/reported expense figures. The Sizer's "Baseline" market-rate column (which the final Max Loan / Recommended Loan numbers are actually computed from) is left untouched — open the file in Excel and review whether any baseline lines should be manually adjusted with better data (a real insurance quote, actual utility bill, etc.) before relying on the final number.
+        ⚠️ Fills actual/reported income and expenses (annualized as a visible formula if the P&L is a partial year), plus the specific Baseline cells PSC's process confirms should be filled directly (Fuel/Electric/Water/Trash, rounded; Prop Tax rate + special assessments). Everything else in the Baseline column (R&M, Management Fee, G&A, Replacement Reserves, Insurance) stays formula-driven — open the file in Excel and review whether any of those need a manual override with better data before relying on the final number.
       </div>
 
       <div class="section-eyebrow" style="margin-bottom:10px;">Rent Roll (unit type breakdown)</div>
@@ -795,6 +813,10 @@
       <div id="sz-expense-table" style="margin-bottom:14px;"></div>
 
       <div id="sz-unmapped" style="display:none;background:#FFF4E5;border:0.5px solid #F0C888;border-radius:8px;padding:10px 12px;font-size:12px;color:#8a5a1a;margin-bottom:14px;"></div>
+
+      <div id="sz-excluded" style="display:none;background:#F0F0F0;border:0.5px solid #D0D0D0;border-radius:8px;padding:10px 12px;font-size:12px;color:#555;margin-bottom:14px;"></div>
+
+      <div id="sz-capitalized" style="display:none;background:#EDF3FF;border:0.5px solid #B8CDE8;border-radius:8px;padding:10px 12px;font-size:12px;color:#2d4a6d;margin-bottom:14px;"></div>
 
       <button id="sizerGenerateBtn" class="btn btn-primary" style="width:100%;" onclick="sizerGenerate()">Generate Filled Sizer (.xlsm)</button>
       <div id="sizerGenLog" class="log" style="display:none;margin-top:10px;"></div>
@@ -1644,6 +1666,8 @@ saveBtn.addEventListener('click', async () => {
     document.getElementById('sz-loanamt').value = r.loan_amount_requested || '';
     document.getElementById('sz-price').value = r.purchase_price || '';
     document.getElementById('sz-existingdebt').value = r.existing_debt || '';
+    if (r.transaction_type) document.getElementById('sz-txntype').value = r.transaction_type;
+    if (r.months_covered) document.getElementById('sz-monthscovered').value = r.months_covered;
 
     // Rent roll table
     const rr = r.rent_roll || [];
@@ -1732,6 +1756,25 @@ saveBtn.addEventListener('click', async () => {
     } else {
       unmappedEl.style.display = 'none';
     }
+
+    const excluded = r.excluded_lines || [];
+    const excludedEl = document.getElementById('sz-excluded');
+    if (excluded.length) {
+      excludedEl.style.display = 'block';
+      excludedEl.innerHTML = '<strong>◻ Excluded (financing / balance-sheet / non-operating — not counted anywhere):</strong><br>' + excluded.join('<br>');
+    } else {
+      excludedEl.style.display = 'none';
+    }
+
+    const capitalized = r.capitalized_lines || [];
+    const capEl = document.getElementById('sz-capitalized');
+    if (capitalized.length) {
+      capEl.style.display = 'block';
+      capEl.innerHTML = '<strong>🏗️ Capital items (excluded from operating expenses):</strong><br>' +
+        capitalized.map(c => `${c.line || ''} <span style="color:var(--ink-muted);">[${c.tag || ''}]</span>`).join('<br>');
+    } else {
+      capEl.style.display = 'none';
+    }
   }
 
   window.sizerUpdateRR = function(i, key, val) {
@@ -1763,6 +1806,8 @@ saveBtn.addEventListener('click', async () => {
       existing_debt: document.getElementById('sz-existingdebt').value,
       expense_column: document.getElementById('sz-expensecol').value,
       mf_sqft: document.getElementById('sz-mfsqft').value,
+      transaction_type: document.getElementById('sz-txntype').value,
+      months_covered: parseInt(document.getElementById('sz-monthscovered').value) || 12,
     };
 
     try {
