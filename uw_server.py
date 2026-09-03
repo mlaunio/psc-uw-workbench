@@ -1465,21 +1465,43 @@ The Sizer has exactly these 15 fixed expense categories. Real P&Ls often have 20
 - electric (electricity)
 - water_sewer (water, sewer)
 - trash (trash removal, waste hauling)
-- repairs_maintenance (R&M, general repairs, landscaping, gardening, pool/elevator maintenance, pest control, painting, cleaning/supplies)
+- repairs_maintenance (R&M — see confirmed examples below)
 - management_fee (property management fee — NOT payroll)
-- payroll (on-site staff wages, resident manager, offsite manager salary — NOT the management FEE paid to a management company)
-- advertising (advertising, marketing, telephone/bank charges typically bundled with advertising line)
+- payroll (on-site staff wages/salaries, resident manager, offsite manager salary — NOT the management FEE paid to a management company)
+- advertising (advertising/marketing ONLY — do not bundle bank charges or telephone into this; see general_admin)
 - legal_audit (legal, audit, professional fees)
-- general_admin (G&A, licenses, general office/admin costs not covered elsewhere)
+- general_admin (G&A — see confirmed examples below)
 - misc_1 (first unclassifiable miscellaneous line, if any)
 - misc_2 (second unclassifiable miscellaneous line, if any — rare)
-- replacement_reserves (capital reserves, replacement reserves — NOT one-time capital expenditures already itemized separately)
+- replacement_reserves (capital reserves, replacement reserves as a P&L line item itself — NOT one-time capital expenditures, which are excluded entirely, see below)
+
+CONFIRMED PSC MAPPING CONVENTIONS (use these exactly — they come from PSC's own internal categorization reference, not a general assumption):
+- repairs_maintenance: Maintenance Service, General Maintenance and Repair, Pest Control, Ground Maintenance, Pool Service and Supplies, HVAC Parts and Materials, Dry Wall Repair, Turnover, Cleaning, Deposit Forfeit (yes — a forfeited security deposit is booked as an offset to repair costs, not as income; this is counter-intuitive but confirmed)
+- payroll: Manager Salaries (and any on-site staff wages)
+- general_admin: Accounting/PM System Charges, Bank Charges, Permits and Fees, Office Supplies, Tenant Screening Fees, Leasing Fee — note Bank Charges goes to general_admin, NOT advertising, even though some lenders' generic forms bundle "Advertising/Telephone/Bank Charges" as one line — PSC's own convention keeps them separate
+- electric: Electricity/House Meters
+- water_sewer: Water and Sanitation
+- trash: Trash Collection
+- income → other_income (see Part 5 below): Laundry Income
+
+EXCLUDED FROM CATEGORIZATION ENTIRELY — these are NOT operating expenses or income and must never be forced into one of the 15 categories, misc_1/misc_2, or unmapped_lines. Instead list them separately under "excluded_lines" so a human can see what was intentionally left out and why:
+- Financing/non-operating items: Mortgage Interest, Owner Draw
+- Balance sheet / non-P&L items: Prepaids, Client Trust Impounds, Tenants Deposit, Prepaid Rent
+- One-time fee income, not core rental income: Application Fee, Late Fee
+- Capital expenditure items — these get their own two tags, listed under "capitalized_lines" (NOT expensed anywhere): 
+  - "Capitalized" — New Floor Coverings, New Appliances, New Window Coverings, Landscape Improvements (routine capital replacement)
+  - "Cap Ex" — Roof Repair, Flood Repair, Water Heater Repair (larger one-off capital repairs)
+  Tag each capitalized_lines entry with which of these two labels applies.
+
+A line like "Utilities/Vacant Units" is a generic combined utility cost for vacant units, not cleanly one of Electric/Water/Trash/Fuel — place it in whichever of those is the closest fit but flag it in source_lines as a combined/generic utilities line needing review, the same way you'd flag a combined "Gas and Electric" line.
 
 For EVERY P&L line you place into a category, record the exact original line text and dollar amount — this is for a human to review and correct, so never silently drop or merge lines without showing them.
 
 If a P&L line combines two categories the Sizer treats separately (e.g. a single "Gas and Electric" line, when the Sizer wants Fuel and Electric as separate categories), do NOT silently assign the whole amount to just one category. Instead, place the full amount in whichever single category is the closer fit, but explicitly flag this in that category's source_lines as combined — e.g. "Gas and Electric: $3,233.69 (combined line — P&L does not separate fuel from electric; confirm split before finalizing)" — so a human knows the number needs review, not blind trust.
 
-If a line genuinely doesn't fit any category and misc_1/misc_2 are both already used, note it separately as "unmapped" rather than forcing it somewhere wrong.
+CONFIRMED EXCEPTION — a single generic "Utilities" line (not broken into Gas/Electric/Water/Trash at all, just one flat "Utilities" total): place the full amount in electric, cleanly, with no ambiguity flag needed. This is PSC's own confirmed convention (verified against a real completed Sizer) — unlike a partially-combined line (e.g. "Gas and Electric"), a fully generic "Utilities" line is treated as belonging entirely to Electric by default.
+
+If a line genuinely doesn't fit any category, isn't one of the excluded/capitalized items above, and misc_1/misc_2 are both already used, note it separately as "unmapped" rather than forcing it somewhere wrong.
 
 PART 2 — RENT ROLL EXTRACTION
 Real rent rolls list one row per unit (unit number, tenant, unit type, rent) rather than pre-aggregated totals — you must aggregate them yourself by unit type. Unit type labels vary by source ("2 Bd 1 Ba", "2BR/1BA", "2 bed", etc.) — normalize every unit into exactly one of these four buckets based on bedroom count: "studio", "1bdrm", "2bdrm", "3bdrm". If a unit type genuinely doesn't fit (e.g. 4-bedroom, or a labeled unit type you can't confidently map), use the original label as-is rather than forcing it into the wrong bucket.
@@ -1497,12 +1519,25 @@ If you're not confident a low rent is actually anomalous (e.g. it could just be 
 PART 4 — TAX BILL EXTRACTION (only if a tax bill document is provided)
 If a property tax bill is among the uploaded documents, extract: the tax rate / mill rate (as a plain decimal, e.g. 0.011174 not "1.1174%"), and any special assessments, fixed charges, or Mello-Roos line items shown separately from the base tax rate (these get added on top of the rate-based calculation, not folded into it). If no tax bill was provided, leave these fields empty rather than guessing from the P&L's property tax expense line, which is a different, less precise source for this specific purpose.
 
+PART 5 — INCOME EXTRACTION (from the P&L — separate from the rent roll's per-unit rents)
+The P&L reports actual historical income, which is a different, complementary figure from the rent roll's current in-place rents. Extract three income categories from the P&L's income section:
+- residential_gpi: total rent income collected (the P&L's total "Rent Income" line — residential rent only, not laundry/parking/other)
+- other_income: laundry, parking, storage, or other miscellaneous income lines, summed together — this includes tenant-paid reimbursement income like "Repairs Income" (confirmed convention, verified against a real completed Sizer: a P&L line like "Repairs Income" — money collected from tenants for repairs, not rent — belongs in other_income, not folded into residential_gpi and not treated as an expense offset)
+- rubs: utility reimbursement / RUBS / "Ratio Utility Billing System" income, if a separate line exists (this is income the property collects from tenants for utilities — distinct from other_income)
+If the P&L doesn't separate these clearly, do your best to categorize each income line into the closest of these three buckets and show your source lines the same way you do for expenses.
+
+PART 6 — TRANSACTION TYPE AND PERIOD COVERED
+Determine transaction_type — "purchase" if the documents describe an acquisition (offer memorandum, purchase contract, counter offer), or "refinance" if they describe refinancing existing debt. Leave "" if genuinely unclear.
+
+Determine months_covered — for whichever P&L period represents the current/most-recent year (the one that should map to the Sizer's YTD/Annualized column), count how many months of actual data it covers. A full calendar year is 12. A P&L covering January through August is 8. This drives annualization — a partial-year P&L must be annualized (divided by months covered, multiplied by 12) rather than used as a raw partial-year total, since a partial year of expenses/income understates the true annual figure.
+
 Also extract, if stated anywhere in the documents: property address, sponsor/applicant (guarantor) name, borrowing entity name, purchase price, loan amount requested, existing debt balance (if a refinance).
 
 OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
 {
   "property_address": "", "sponsor_name": "", "borrowing_entity": "",
   "purchase_price": "", "loan_amount_requested": "", "existing_debt": "",
+  "transaction_type": "", "months_covered": 12,
   "tax_mill_rate": "", "tax_special_assessments": "",
   "rent_roll": [
     {"unit_type": "1bdrm", "count": 0, "avg_sf": 0, "avg_rent": 0}
@@ -1510,6 +1545,11 @@ OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
   "flagged_units": [
     {"unit": "509 D", "unit_type": "2bdrm", "stated_rent": 700, "bucket_avg_excluding": 2088.75, "note": "Possible comped/staff unit — rent far below others of this type. Verify whether market rent should be substituted."}
   ],
+  "income": {
+    "residential_gpi": {"amount": 0, "source_lines": []},
+    "other_income":    {"amount": 0, "source_lines": []},
+    "rubs":            {"amount": 0, "source_lines": []}
+  },
   "expenses": {
     "prop_taxes":           {"amount": 0, "source_lines": ["Original P&L line: $X"]},
     "insurance":            {"amount": 0, "source_lines": []},
@@ -1527,10 +1567,12 @@ OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
     "misc_2":               {"amount": 0, "source_lines": []},
     "replacement_reserves": {"amount": 0, "source_lines": []}
   },
-  "unmapped_lines": ["any P&L line that didn't fit a category, with its amount"]
+  "unmapped_lines": ["any P&L line that didn't fit a category, with its amount"],
+  "excluded_lines": ["Line text and amount for financing/balance-sheet/non-operating items — Mortgage Interest, Owner Draw, Prepaids, Deposits, Application Fee, Late Fee, etc. — intentionally left out of every category"],
+  "capitalized_lines": [{"line": "New Appliances: $X", "tag": "Capitalized"}, {"line": "Roof Repair: $Y", "tag": "Cap Ex"}]
 }
 
-Use 0 (not empty string) for expense amounts and rent_roll/flagged_units numeric fields with no matching data. Use "" for text fields not found in the documents. Never fabricate a number that isn't traceable to a source line."""
+Use 0 (not empty string) for expense/income amounts and rent_roll/flagged_units numeric fields with no matching data. Use "" for text fields not found in the documents. months_covered defaults to 12 if the P&L is a full year or you can't determine otherwise. Never fabricate a number that isn't traceable to a source line."""
 
 
 def call_claude_sizer_categorize(content_blocks: list) -> dict:
@@ -1607,13 +1649,28 @@ def sizer_categorize_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+def _annualized_value(amount, months_covered):
+    """Returns either a flat number (full year / no annualization needed)
+    or an Excel formula STRING that shows the annualization math in the
+    cell itself — per explicit instruction: 'the formula should be shown
+    in the cell (Do not total) so it can be adjusted easily if needed.'
+    A pre-computed flat number would hide the divisor from whoever opens
+    the file next and wants to adjust it."""
+    if not amount:
+        return None
+    months = int(months_covered or 12)
+    if months and months != 12:
+        return f"={amount}/{months}*12"
+    return amount
+
+
 def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
     """Write categorized data into the real Sizer .xlsm — property/loan
-    info, expense actuals (column C = prior full year, column D = YTD
-    current year), and rent roll unit breakdown. Preserves macros
-    (keep_vba=True) and never touches a formula cell — every cell written
-    here was confirmed blank/manual-entry by direct inspection of the
-    template, not assumed."""
+    info, income actuals, expense actuals, rent roll, and the specific
+    baseline utility/tax cells PSC's own written process confirms should
+    be filled. Preserves macros (keep_vba=True). Every cell written here
+    was confirmed against the actual blank template's cell labels and a
+    real completed example — not assumed."""
     wb = load_workbook(io.BytesIO(template_bytes), keep_vba=True, data_only=False)
     ws = wb["Sizer - Current"]
 
@@ -1627,6 +1684,31 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
     set_if("C11", data.get("loan_amount_requested") or None)
     set_if("C13", data.get("purchase_price") or None)
     set_if("C14", data.get("existing_debt") or None)
+
+    # Transaction type — B13 is a Form Control checkbox linked to this cell;
+    # setting the boolean directly makes the checkbox display correctly
+    # when opened in Excel. D27 (the basis Prop Taxes are computed from)
+    # equals Purchase Price for a purchase — confirmed in the written
+    # process guide. Refinance's basis isn't specified there, so D27 is
+    # left blank for refinance rather than guessed.
+    #
+    # L6 is a second checkbox controlling G48 (Projected Value):
+    # =IF(L6=TRUE, Purchase Price, cap-rate-derived value). Confirmed
+    # against TWO real completed Sizers (509-515 Cassidy and 4135-37
+    # Chamoune Ave) that L6=TRUE for purchase transactions — Projected
+    # Value is set directly to Purchase Price, not cap-rate estimated.
+    # Leaving this unset was previously causing a large Value/Max-Loan-
+    # at-LTV mismatch versus real completed files.
+    txn_type = (data.get("transaction_type") or "").strip().lower()
+    if txn_type == "purchase":
+        ws["B13"] = True
+        ws["L6"] = True
+        if data.get("purchase_price"):
+            set_if("D27", data.get("purchase_price"))
+    elif txn_type == "refinance":
+        ws["B13"] = False
+
+    months_covered = data.get("months_covered") or 12
 
     rent_roll = data.get("rent_roll") or []
     total_units = sum(int(u.get("count") or 0) for u in rent_roll)
@@ -1648,42 +1730,71 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
         if total_sf:
             ws["G7"] = round(total_sf)
 
-    # Expense actuals — column C (prior full year), column D (current year)
-    expenses = data.get("expenses") or {}
+    # Income actuals — C17/D17 Residential GPI, C24/D24 Other Income,
+    # C25/D25 RUBS. These are SEPARATE from the H/J rent-roll rows below:
+    # this is the P&L's actual historical income (feeds the "actual" NOI
+    # column), while H/J rows 17-25 feed the "Baseline" G17 GPI from
+    # current in-place rents. Both exist side by side in the real Sizer.
+    income = data.get("income") or {}
+    col = data.get("expense_column", "D")
+    income_cell_rows = {"residential_gpi": 17, "other_income": 24, "rubs": 25}
+    for key, row in income_cell_rows.items():
+        amt = (income.get(key) or {}).get("amount", 0)
+        val = _annualized_value(amt, months_covered) if col == "D" else (amt or None)
+        if val is not None:
+            ws[f"{col}{row}"] = val
+
     # Expense actuals — column C (prior full year) or D (current year), per
     # caller. Default is D: verified against a real completed Sizer that D
-    # is the column actually populated in practice (C sat at zero even
-    # though the blank template's header implies a prior-year use for it).
+    # is the column actually populated in practice. When the P&L is a
+    # partial year (months_covered != 12), write the annualization as a
+    # visible formula, not a pre-computed number, per explicit instruction.
     #
-    # NEVER write to column G. G is the "Baseline" market-rate underwriting
-    # view, and it's what the final Max Loan / Recommended Loan formulas
-    # (G51, G52, G57) actually read from — NOT the D-column actual figures.
-    # In real use, G is a mix of PSC's standard formulas (R&M, Management
-    # Fee, G&A, Replacement Reserves — all unit-count/EGI-driven) and
-    # Reggie's own manual overrides on specific lines (e.g. a real
-    # insurance quote or utility bill) when he has better data than the
-    # generic formula assumes. That's a judgment call about data quality
-    # that belongs to the underwriter, not something this tool should
-    # silently decide — D is filled as the actual/reference figure, and
-    # the person still needs to open the file and decide whether any G
-    # cells should be manually adjusted before relying on the final number.
-    col = data.get("expense_column", "D")
+    # G30:G33 (Fuel/Electric/Water/Trash) ARE filled here too, as a rounded
+    # annualized actual — per PSC's own written process ("amount close to
+    # actual 12 months or annualized YTD 2026, rounded off"). This is a
+    # deliberate, confirmed exception to the general "never touch column G"
+    # rule — those 4 categories are meant to be filled as standard practice,
+    # unlike the rest of column G (R&M/Mgmt Fee/G&A/Reserves stay pure
+    # formula, Prop Taxes/Insurance are handled separately below).
+    expenses = data.get("expenses") or {}
     for key, row in SIZER_EXPENSE_ROWS.items():
         amt = (expenses.get(key) or {}).get("amount", 0)
-        if amt:
-            ws[f"{col}{row}"] = amt
+        if not amt:
+            continue
+        val = _annualized_value(amt, months_covered) if col == "D" else amt
+        ws[f"{col}{row}"] = val
 
-    # Rent roll — THE CELLS THAT ACTUALLY DRIVE INCOME are on "Sizer - Current"
-    # itself, rows 17-25 (H=unit count, I=bed/bath label, J=current rent,
-    # K=market rent) — NOT the separate "Multi Roll" sheet. Confirmed by
-    # tracing the real formula chain: G17 (Residential GPI) = J26*12, and
-    # J26 = SUM(J17*H17 + J18*H18 + ... + J25*H25) — this sums THESE rows,
-    # not anything on Multi Roll. An earlier version of this tool filled
-    # only Multi Roll, which is disconnected from income entirely — Excel
-    # would show $0 Residential GPI and every downstream number (NOI, Max
-    # Loan, Recommended Loan) would be broken. Multi Roll is still filled
-    # too, as a secondary human-readable reference, but it is NOT what
-    # drives the calculation.
+        # G30-G33 baseline utility mirror — rounded to nearest $100
+        if row in (30, 31, 32, 33):
+            annualized_numeric = (amt / int(months_covered or 12) * 12) if (months_covered and months_covered != 12) else amt
+            ws[f"G{row}"] = round(annualized_numeric / 100) * 100
+
+    # Tax rate (G27) and fixed charges added into the Prop Tax formula (G28).
+    # G28's original formula is "=D27*G27" — a special assessment/fixed
+    # charge gets ADDED on top of that, per PSC's process, not folded into
+    # the rate itself.
+    tax_rate = data.get("tax_mill_rate")
+    if tax_rate:
+        try:
+            ws["G27"] = float(str(tax_rate).replace(",", ""))
+        except ValueError:
+            pass
+    tax_assessment = data.get("tax_special_assessments")
+    if tax_assessment:
+        try:
+            assessment_val = float(str(tax_assessment).replace(",", "").replace("$", ""))
+            ws["G28"] = f"=D27*G27+{assessment_val}"
+        except ValueError:
+            pass
+
+    # Rent roll — THE CELLS THAT ACTUALLY DRIVE BASELINE INCOME are on
+    # "Sizer - Current" itself, rows 17-25 (H=unit count, I=bed/bath label,
+    # J=current rent, K=market rent) — NOT the separate "Multi Roll" sheet.
+    # Confirmed by tracing the real formula chain: G17 (Baseline GPI) =
+    # J26*12, and J26 = SUM(J17*H17 + ... + J25*H25) — this sums THESE
+    # rows. Multi Roll is filled too, as a secondary human-readable
+    # reference, but it is NOT what drives the calculation.
     bed_bath_labels = {"studio": "0/1", "1bdrm": "1/1", "2bdrm": "2/1", "3bdrm": "3/1"}
     income_row_idx = 0  # rows 17-25 = 9 available slots
     for unit in rent_roll:
