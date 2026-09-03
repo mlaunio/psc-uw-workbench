@@ -297,7 +297,7 @@ PSC's folder structure for a confirmed client:
 ALLOWED categories (choose exactly one, only when the document is tied to a specific property): {", ".join(PROPERTY_SUBFOLDERS)}
 
 Return ONLY a JSON object, no prose, no markdown fences:
-{{"doc_type": "...", "file_name": "...", "property_address": "...", "category": "...", "form_status": "...", "financials_bucket": "...", "business_entity": "..."}}
+{{"doc_type": "...", "file_name": "...", "property_address": "...", "category": "...", "form_status": "...", "escrow_subfolder": "...", "financials_bucket": "...", "business_entity": "..."}}
 
 FIELD RULES:
 
@@ -307,7 +307,7 @@ property_address — the street address (street only, no city/state/zip) of the 
 
 category — one of the ALLOWED categories above, chosen ONLY when property_address is non-empty. Use "" otherwise.
   Due Diligence             — appraisal, ALTA survey, insurance policy (the actual issued policy, not HOI requests), loss runs, NHD (Natural Hazard Disclosure) report, building records/permits, property/deck/roof inspections
-  Escrow, Title, Insurance  — title commitments/policies, escrow instructions, HOI/insurance policies for that property's transaction
+  Escrow, Title, Insurance  — title commitments/policies, escrow instructions, HOI/insurance policies for that property's transaction, purchase agreement/sales contract, counter offer. Closing Disclosure, Closing/Final Settlement Statement, Final Buyer Statement, and Final Seller Statement specifically belong in this category's "Loan Docs" subfolder — set escrow_subfolder to "Loan Docs" for these five document types, or "" for everything else in this category (title docs, escrow instructions, HOI, purchase agreement, counter offer stay directly in Escrow, Title, Insurance with no subfolder).
   Lender Forms              — financing quotes, term sheets, loan approval/lender-specific paperwork for that property
   Lines of Credit           — HELOC or LOC statements, LOC estimated closing statements, letters of interest specifically tied to a line of credit (not the primary acquisition/refi loan) on that property
   Property Info             — rent rolls, P&L/income-expense statements, cash flow statements/proformas, leases, offering memoranda (OM), tax bills, cap ex, title profiles, sizer/underwriting worksheets, reposition plans, mortgage statements on the subject or an REO property, and construction documents (contractor agreement, contractor's license, plans, construction budget) — the general bucket for property records
@@ -319,6 +319,8 @@ category — one of the ALLOWED categories above, chosen ONLY when property_addr
   Title Profile vs. Title Commitment/Policy — do not confuse these two. A "Title Profile" is a general property/ownership RESEARCH report from a title company (e.g. Chicago Title, First American) — typically titled "Property Profile" by the vendor itself, containing sections like a cover sheet, property photo, property overview, ownership/vesting history, and tax information. It is informational, not tied to an active escrow, and goes to Property Info. A "Title Commitment" or "Title Policy" is a formal legal document tied to an active closing/escrow transaction (insuring title, listing exceptions/exclusions for a specific pending transaction) and goes to Escrow, Title, Insurance instead. If a title-company document reads like a research/overview report rather than a transaction-specific legal commitment or policy, classify it as "Title Profile" under Property Info regardless of what the vendor printed as its own document title.
 
 form_status — ONLY set when category is "Lender Forms": return "Signed" if the document shows completed signatures/initials/executed dates, or "Unsigned" if it is a blank template, unexecuted form, or you cannot tell. Use "" when category is not "Lender Forms".
+
+escrow_subfolder — ONLY set when category is "Escrow, Title, Insurance": return "Loan Docs" if the document is a Closing Disclosure, Closing/Final Settlement Statement, Final Buyer Statement, or Final Seller Statement — these five go in a "Loan Docs" subfolder within Escrow, Title, Insurance. Return "" for every other Escrow, Title, Insurance document (title commitments/policies, escrow instructions, HOI, purchase agreement, counter offer) — those stay directly in Escrow, Title, Insurance with no subfolder. Use "" when category is not "Escrow, Title, Insurance".
 
 financials_bucket — ONLY set when property_address is empty (borrower-level document): return "Bank Statements" for bank/brokerage/asset statements, "Tax Returns" for 1040/1065/1120/K-1/tax transcripts, "Entity Docs" for entity/trust/LLC formation and governance docs, "Business" for Owner-User business-operating documents (balance sheet, business P&L, paystub, W-2, business license, business plan, resume — ONLY when the document is clearly tied to the borrower's operating business for an owner-user commercial deal), or "" for everything else borrower-level (paystub/W-2 NOT tied to an owner-user business, 1099, credit report, driver license, passport, personal financial statement, schedule of real estate, resume not tied to a business). Use "" when property_address is non-empty.
 
@@ -405,8 +407,9 @@ file_name — a clean filename ending in .pdf, following PSC's exact naming conv
 
 # ── Routing safety net (keyword override on top of the AI) ──
 def classify_document(doc_type, file_name, ai_property_address, ai_category,
-                       ai_form_status, ai_financials_bucket, ai_business_entity=""):
-    """Returns (property_address, category, form_status, financials_bucket, business_entity).
+                       ai_form_status, ai_financials_bucket, ai_business_entity="",
+                       ai_escrow_subfolder=""):
+    """Returns (property_address, category, form_status, financials_bucket, business_entity, escrow_subfolder).
     Empty property_address means the document belongs under the borrower-level
     '+ Financials' or '+ Entity Docs' folder instead of any property."""
     blob = f"{doc_type} {file_name}".lower()
@@ -435,27 +438,27 @@ def classify_document(doc_type, file_name, ai_property_address, ai_category,
     ]
 
     if any(k in blob for k in entity_kw):
-        return "", "", "", "Entity Docs", ""
+        return "", "", "", "Entity Docs", "", ""
     if any(k in blob for k in tax_kw):
-        return "", "", "", "Tax Returns", ""
+        return "", "", "", "Tax Returns", "", ""
     if any(k in blob for k in bank_kw):
-        return "", "", "", "Bank Statements", ""
+        return "", "", "", "Bank Statements", "", ""
 
     # Owner-User business docs — only when the AI confidently named a business
     # entity AND the doc type is one that can plausibly belong to a business.
     business_entity = (ai_business_entity or "").strip()
     if (ai_financials_bucket == "Business" and business_entity
             and any(k in blob for k in business_capable_kw)):
-        return "", "", "", "Business", business_entity
+        return "", "", "", "Business", business_entity, ""
 
     if any(k in blob for k in other_borrower_kw):
-        return "", "", "", "", ""
+        return "", "", "", "", "", ""
 
     property_address = (ai_property_address or "").strip().strip(",")
     if not property_address:
         bucket = ai_financials_bucket if ai_financials_bucket in (FINANCIALS_BUCKETS + ["Entity Docs", "Business"]) else ""
         entity = business_entity if bucket == "Business" else ""
-        return "", "", "", bucket, entity
+        return "", "", "", bucket, entity, ""
 
     category = ai_category if ai_category in PROPERTY_SUBFOLDERS else ""
     if not category:
@@ -474,9 +477,16 @@ def classify_document(doc_type, file_name, ai_property_address, ai_category,
         # Bare "insurance" is also excluded — "insurance policy" (Due
         # Diligence, above) vs. COI/EOI/HOI insurance requests (Escrow,
         # below) are different documents that both contain the word.
+        # Sales contract/counter offer/settlement/closing docs added here as
+        # a fallback safety net — the primary fix is the prompt now telling
+        # the AI to classify these as Escrow, Title, Insurance directly, but
+        # this keyword list catches it too if ai_category came back invalid.
         esc_kw    = ["escrow", "title commitment", "title policy", "title insurance",
                      "preliminary title", "coi ", "eoi ", "certificate of insurance",
-                     "evidence of insurance", "hoi ", "homeowners insurance"]
+                     "evidence of insurance", "hoi ", "homeowners insurance",
+                     "purchase agreement", "sales contract", "counter offer",
+                     "closing disclosure", "closing statement", "closing settlement",
+                     "settlement statement", "buyer statement", "seller statement"]
         lender_kw = ["financing quote", "lender form", "loan approval", "term sheet"]
         construction_kw = ["contractor agreement", "contractor's license",
                             "contractors license", "construction budget",
@@ -498,7 +508,21 @@ def classify_document(doc_type, file_name, ai_property_address, ai_category,
     if category == "Lender Forms":
         form_status = ai_form_status if ai_form_status in LENDER_FORMS_SUBFOLDERS else "Unsigned"
 
-    return property_address, category, form_status, "", ""
+    # "Loan Docs" subfolder within Escrow, Title, Insurance — for Closing
+    # Disclosure / Closing/Final Settlement Statement / Final Buyer Statement /
+    # Final Seller Statement only. Trust the AI's own field first; fall back
+    # to keyword detection so this works even if the AI left it blank.
+    escrow_subfolder = ""
+    if category == "Escrow, Title, Insurance":
+        if ai_escrow_subfolder == "Loan Docs":
+            escrow_subfolder = "Loan Docs"
+        else:
+            closing_kw = ["closing disclosure", "closing statement", "closing settlement",
+                          "settlement statement", "buyer statement", "seller statement"]
+            if any(k in blob for k in closing_kw):
+                escrow_subfolder = "Loan Docs"
+
+    return property_address, category, form_status, "", "", escrow_subfolder
 
 def _normalize_address(s):
     """Loose match key for property folder names — ignores case, punctuation,
@@ -1104,11 +1128,11 @@ def label_and_save():
             if any(k in blob_check for k in property_required_kw):
                 effective_property_address = GENERIC_PROPERTY_FOLDER
 
-        property_address, category, form_status, financials_bucket, business_entity = classify_document(
+        property_address, category, form_status, financials_bucket, business_entity, escrow_subfolder = classify_document(
             label.get("doc_type", ""), file_name,
             effective_property_address, label.get("category", ""),
             label.get("form_status", ""), label.get("financials_bucket", ""),
-            label.get("business_entity", ""),
+            label.get("business_entity", ""), label.get("escrow_subfolder", ""),
         )
 
         if mode == "lead":
@@ -1134,6 +1158,8 @@ def label_and_save():
                 property_folder = dbx_resolve_property_folder(token, f"{base}/{borrower}", property_address)
                 if category == "Lender Forms":
                     dest_dir = f"{base}/{borrower}/{property_folder}/Lender Forms/{form_status or 'Unsigned'}"
+                elif category == "Escrow, Title, Insurance" and escrow_subfolder == "Loan Docs":
+                    dest_dir = f"{base}/{borrower}/{property_folder}/Escrow, Title, Insurance/Loan Docs"
                 else:
                     dest_dir = f"{base}/{borrower}/{property_folder}/{category}"
                 routed_label = dest_dir[len(f"{base}/{borrower}/"):]
