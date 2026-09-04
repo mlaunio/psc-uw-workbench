@@ -1521,7 +1521,7 @@ EXCLUDED FROM CATEGORIZATION ENTIRELY — these are NOT operating expenses or in
 
 A line like "Utilities/Vacant Units" is a generic combined utility cost for vacant units, not cleanly one of Electric/Water/Trash/Fuel — place it in whichever of those is the closest fit but flag it in source_lines as a combined/generic utilities line needing review, the same way you'd flag a combined "Gas and Electric" line.
 
-For EVERY P&L line you place into a category, record the exact original line text and dollar amount — this is for a human to review and correct, so never silently drop or merge lines without showing them.
+For EVERY P&L line you place into a category, record the exact original line text and dollar amount in that category's source_lines (this is for a human to review and correct, so never silently drop or merge lines without showing them) AND record the same dollar amounts as plain numbers in that category's line_amounts list (one number per P&L line merged into that category, same order as source_lines, no currency symbols or commas — just the raw number). line_amounts exists so the Sizer can be filled with a formula that itemizes every line that was added together (e.g. "=954+450+359+47+158+4315+500+5881") instead of a single flat total — the same transparency PSC already wants for the rent roll — so if a category has 5 P&L lines rolled into it, line_amounts must have 5 numbers, not just their sum. If a category's total came from a single P&L line (no merging), line_amounts still gets that one number.
 
 If a P&L line combines two categories the Sizer treats separately (e.g. a single "Gas and Electric" line, when the Sizer wants Fuel and Electric as separate categories), do NOT silently assign the whole amount to just one category. Instead, place the full amount in whichever single category is the closer fit, but explicitly flag this in that category's source_lines as combined — e.g. "Gas and Electric: $3,233.69 (combined line — P&L does not separate fuel from electric; confirm split before finalizing)" — so a human knows the number needs review, not blind trust.
 
@@ -1532,7 +1532,9 @@ If a line genuinely doesn't fit any category, isn't one of the excluded/capitali
 PART 2 — RENT ROLL EXTRACTION
 Real rent rolls list one row per unit (unit number, tenant, unit type, rent) rather than pre-aggregated totals — you must aggregate them yourself by unit type. Unit type labels vary by source ("2 Bd 1 Ba", "2BR/1BA", "2 bed", etc.) — normalize every unit into exactly one of these four buckets based on bedroom count: "studio", "1bdrm", "2bdrm", "3bdrm". If a unit type genuinely doesn't fit (e.g. 4-bedroom, or a labeled unit type you can't confidently map), use the original label as-is rather than forcing it into the wrong bucket.
 
-For each bucket, report: unit count, total current monthly rent (the sum of that bucket's actual current rents — use the "current rent" column, not asking/market rent, if both are present) AND average current monthly rent (total ÷ count, for convenience/sanity-checking), and average unit square footage ONLY if the rent roll actually states square footage per unit. Many rent rolls do NOT include square footage — if none is present anywhere in the document, use 0 for avg_sf rather than estimating or fabricating a number. Total building square footage typically comes from an appraisal or county assessor record, not the rent roll — do not guess it.
+For each bucket, report: unit count, the list of that bucket's individual actual current rents (unit_rents — one number per unit, in the "current rent" column, not asking/market rent, if both are present; exclude any unit you've identified as a comped/staff outlier per Part 3 below — that unit's rent goes in flagged_units instead, not in unit_rents), total current monthly rent (total_rent — the sum of unit_rents) and average current monthly rent (avg_rent — total_rent ÷ count, for convenience/sanity-checking), and average unit square footage ONLY if the rent roll actually states square footage per unit. Many rent rolls do NOT include square footage — if none is present anywhere in the document, use 0 for avg_sf rather than estimating or fabricating a number. Total building square footage typically comes from an appraisal or county assessor record, not the rent roll — do not guess it.
+
+Reporting unit_rents matters, not just the total — PSC's own Sizer convention shows the underlying addition in the cell itself (e.g. a formula like "=(3000+2800+3070+2735)/H17", not a flat pre-computed $2,901.25), so whoever opens the file next can see and verify exactly which units' rents went into the average.
 
 PART 3 — COMPED / STAFF UNIT DETECTION (important — do not skip this)
 Onsite managers or maintenance staff are sometimes housed in a unit at a token or reduced rent as part of their compensation. This unit's actual rent is NOT representative market income and, if silently averaged in with the rest of its unit type, understates the property's income potential.
@@ -1551,7 +1553,10 @@ If a property tax bill is among the uploaded documents, extract two things:
 
 MULTI-PARCEL CAUTION (important): some tax bills or title profiles cover more than one parcel/APN on a single document (e.g. a shared driveway parcel, or a bill listing multiple properties together). If the document states or implies more than one parcel is included in the figures shown, do NOT guess which portion belongs to the subject property — leave tax_mill_rate, tax_special_assessments, AND tax_assessed_value empty, and say so plainly in their source fields (e.g. "Bill appears to cover multiple parcels — amount not isolated to subject property, needs manual entry") so a human enters the correct number instead of the tool silently guessing.
 
-3. tax_assessed_value — the property's total assessed value, i.e. Land value + Improvement value (sometimes labeled "L&I" on a Title Profile's tax/assessment section, or printed as separate "Land Values" / "Improvement Values" lines on a Tax Bill that you add together). This matters specifically for REFINANCE deals: a refi has no purchase price to use as the Sizer's Prop Tax basis (D27), so the assessed value fills that role instead. Look for this on either a Title Profile (usually has an explicit tax/assessment section with Land + Improvements broken out) or a Tax Bill (Land Values + Improvement Values lines, sometimes with a "Net Value" line that is exactly that sum after exemptions — if a Net Value / Net Taxable Value line is printed and no exemption applies, you can use it directly instead of re-adding Land + Improvement yourself). If exemptions are present (e.g. a Homeowner Exemption), use the value BEFORE the exemption is subtracted, since exemptions are personal to the current owner and won't carry over to a new borrower. Leave tax_assessed_value blank if neither document states Land/Improvement values clearly, rather than estimating from the purchase price or the tax bill's bottom-line amount due.
+3. tax_assessed_value — the property's total assessed value, i.e. Land value + Improvement value ("L&I"). This matters specifically for REFINANCE deals: a refi has no purchase price to use as the Sizer's Prop Tax basis (D27), so the assessed value fills that role instead. Look for this on either a Title Profile or a Tax Bill:
+   - Title Profile: often has an "Assessment and Taxes" section with an explicit "Assessed Value" field printed directly (confirmed example: Assessed Value $1,300,000 = Land Value $900,000 + Improvement Value $400,000) — use that stated Assessed Value directly rather than re-adding Land + Improvement yourself, unless no such combined field is printed, in which case add Land Value + Improvement Value together.
+   - Tax Bill: usually has separate "Land Values" / "Improvement Values" lines to add together, sometimes with a "Net Value" line that already equals that sum after exemptions.
+   If exemptions are present (e.g. a Homeowner Exemption), use the value BEFORE the exemption is subtracted, since exemptions are personal to the current owner and won't carry over to a new borrower. Leave tax_assessed_value blank if neither document states Land/Improvement/Assessed values clearly, rather than estimating from the purchase price or the tax bill's bottom-line amount due.
 
 For all three fields, also return a short verbatim source quote (tax_mill_rate_source / tax_special_assessments_source / tax_assessed_value_source below) — the exact line or section total text you read this from, e.g. "Fixed Charge Special Assessments Total: $49.22" — so the number is verifiable at a glance during review, the same way source_lines work for expense categorization. If a field is left blank, its _source field should say why (e.g. "no rate printed on bill", "multiple parcels — needs manual entry", "no tax bill provided", "no Title Profile or Tax Bill provided").
 
@@ -1562,7 +1567,7 @@ The P&L reports actual historical income, which is a different, complementary fi
 - residential_gpi: total rent income collected (the P&L's total "Rent Income" line — residential rent only, not laundry/parking/other)
 - other_income: laundry, parking, storage, or other miscellaneous income lines, summed together — this includes tenant-paid reimbursement income like "Repairs Income" (confirmed convention, verified against a real completed Sizer: a P&L line like "Repairs Income" — money collected from tenants for repairs, not rent — belongs in other_income, not folded into residential_gpi and not treated as an expense offset)
 - rubs: utility reimbursement / RUBS / "Ratio Utility Billing System" income, if a separate line exists (this is income the property collects from tenants for utilities — distinct from other_income)
-If a P&L doesn't separate these clearly, do your best to categorize each income line into the closest of these three buckets and show your source lines the same way you do for expenses.
+If a P&L doesn't separate these clearly, do your best to categorize each income line into the closest of these three buckets and show your source lines the same way you do for expenses — including line_amounts (see Part 1) so multi-line income categories (e.g. laundry + parking both rolled into other_income) can be shown as an itemized sum in the Sizer too, not just a flat total.
 
 PART 6 — TWO SEPARATE PERIODS, NOT ONE BLENDED SET (important — this is where errors happen if rushed)
 The Sizer has two actual/reported columns: C (prior full year) and D (current year, possibly partial/YTD). When you're given P&Ls for TWO different periods (e.g. a full-year 2025 P&L and a partial-year 2026 YTD P&L), you MUST categorize each period SEPARATELY and keep them in their own output blocks — never blend, average, or let one period's numbers bleed into the other's. Each period gets its own complete income + expenses breakdown, sourced only from that period's own document(s).
@@ -1588,57 +1593,57 @@ OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
   "tax_mill_rate": "", "tax_special_assessments": "", "tax_assessed_value": "",
   "tax_mill_rate_source": "", "tax_special_assessments_source": "", "tax_assessed_value_source": "",
   "rent_roll": [
-    {"unit_type": "1bdrm", "count": 0, "avg_sf": 0, "total_rent": 0, "avg_rent": 0}
+    {"unit_type": "1bdrm", "count": 0, "avg_sf": 0, "unit_rents": [], "total_rent": 0, "avg_rent": 0}
   ],
   "flagged_units": [
     {"unit": "509 D", "unit_type": "2bdrm", "stated_rent": 700, "bucket_avg_excluding": 2088.75, "note": "Possible comped/staff unit — rent far below others of this type. Verify whether market rent should be substituted."}
   ],
   "prior_year_data": {
     "income": {
-      "residential_gpi": {"amount": 0, "source_lines": []},
-      "other_income":    {"amount": 0, "source_lines": []},
-      "rubs":            {"amount": 0, "source_lines": []}
+      "residential_gpi": {"amount": 0, "line_amounts": [], "source_lines": []},
+      "other_income":    {"amount": 0, "line_amounts": [], "source_lines": []},
+      "rubs":            {"amount": 0, "line_amounts": [], "source_lines": []}
     },
     "expenses": {
-      "prop_taxes":           {"amount": 0, "source_lines": ["Original P&L line: $X"]},
-      "insurance":            {"amount": 0, "source_lines": []},
-      "fuel":                 {"amount": 0, "source_lines": []},
-      "electric":             {"amount": 0, "source_lines": []},
-      "water_sewer":          {"amount": 0, "source_lines": []},
-      "trash":                {"amount": 0, "source_lines": []},
-      "repairs_maintenance":  {"amount": 0, "source_lines": []},
-      "management_fee":       {"amount": 0, "source_lines": []},
-      "payroll":              {"amount": 0, "source_lines": []},
-      "advertising":          {"amount": 0, "source_lines": []},
-      "legal_audit":          {"amount": 0, "source_lines": []},
-      "general_admin":        {"amount": 0, "source_lines": []},
-      "misc_1":               {"amount": 0, "source_lines": []},
-      "misc_2":               {"amount": 0, "source_lines": []},
-      "replacement_reserves": {"amount": 0, "source_lines": []}
+      "prop_taxes":           {"amount": 0, "line_amounts": [], "source_lines": ["Original P&L line: $X"]},
+      "insurance":            {"amount": 0, "line_amounts": [], "source_lines": []},
+      "fuel":                 {"amount": 0, "line_amounts": [], "source_lines": []},
+      "electric":             {"amount": 0, "line_amounts": [], "source_lines": []},
+      "water_sewer":          {"amount": 0, "line_amounts": [], "source_lines": []},
+      "trash":                {"amount": 0, "line_amounts": [], "source_lines": []},
+      "repairs_maintenance":  {"amount": 0, "line_amounts": [], "source_lines": []},
+      "management_fee":       {"amount": 0, "line_amounts": [], "source_lines": []},
+      "payroll":              {"amount": 0, "line_amounts": [], "source_lines": []},
+      "advertising":          {"amount": 0, "line_amounts": [], "source_lines": []},
+      "legal_audit":          {"amount": 0, "line_amounts": [], "source_lines": []},
+      "general_admin":        {"amount": 0, "line_amounts": [], "source_lines": []},
+      "misc_1":               {"amount": 0, "line_amounts": [], "source_lines": []},
+      "misc_2":               {"amount": 0, "line_amounts": [], "source_lines": []},
+      "replacement_reserves": {"amount": 0, "line_amounts": [], "source_lines": []}
     }
   },
   "current_year_data": {
     "income": {
-      "residential_gpi": {"amount": 0, "source_lines": []},
-      "other_income":    {"amount": 0, "source_lines": []},
-      "rubs":            {"amount": 0, "source_lines": []}
+      "residential_gpi": {"amount": 0, "line_amounts": [], "source_lines": []},
+      "other_income":    {"amount": 0, "line_amounts": [], "source_lines": []},
+      "rubs":            {"amount": 0, "line_amounts": [], "source_lines": []}
     },
     "expenses": {
-      "prop_taxes":           {"amount": 0, "source_lines": []},
-      "insurance":            {"amount": 0, "source_lines": []},
-      "fuel":                 {"amount": 0, "source_lines": []},
-      "electric":             {"amount": 0, "source_lines": []},
-      "water_sewer":          {"amount": 0, "source_lines": []},
-      "trash":                {"amount": 0, "source_lines": []},
-      "repairs_maintenance":  {"amount": 0, "source_lines": []},
-      "management_fee":       {"amount": 0, "source_lines": []},
-      "payroll":              {"amount": 0, "source_lines": []},
-      "advertising":          {"amount": 0, "source_lines": []},
-      "legal_audit":          {"amount": 0, "source_lines": []},
-      "general_admin":        {"amount": 0, "source_lines": []},
-      "misc_1":               {"amount": 0, "source_lines": []},
-      "misc_2":               {"amount": 0, "source_lines": []},
-      "replacement_reserves": {"amount": 0, "source_lines": []}
+      "prop_taxes":           {"amount": 0, "line_amounts": [], "source_lines": []},
+      "insurance":            {"amount": 0, "line_amounts": [], "source_lines": []},
+      "fuel":                 {"amount": 0, "line_amounts": [], "source_lines": []},
+      "electric":             {"amount": 0, "line_amounts": [], "source_lines": []},
+      "water_sewer":          {"amount": 0, "line_amounts": [], "source_lines": []},
+      "trash":                {"amount": 0, "line_amounts": [], "source_lines": []},
+      "repairs_maintenance":  {"amount": 0, "line_amounts": [], "source_lines": []},
+      "management_fee":       {"amount": 0, "line_amounts": [], "source_lines": []},
+      "payroll":              {"amount": 0, "line_amounts": [], "source_lines": []},
+      "advertising":          {"amount": 0, "line_amounts": [], "source_lines": []},
+      "legal_audit":          {"amount": 0, "line_amounts": [], "source_lines": []},
+      "general_admin":        {"amount": 0, "line_amounts": [], "source_lines": []},
+      "misc_1":               {"amount": 0, "line_amounts": [], "source_lines": []},
+      "misc_2":               {"amount": 0, "line_amounts": [], "source_lines": []},
+      "replacement_reserves": {"amount": 0, "line_amounts": [], "source_lines": []}
     }
   },
   "unmapped_lines": ["any P&L line that didn't fit a category, with its amount — prefix with which period, e.g. '2026: Line text: $X'"],
@@ -1723,6 +1728,13 @@ def sizer_categorize_route():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+def _fmt_num(n):
+    """Render a number for use inside an Excel formula string — whole
+    numbers without a trailing '.0', decimals kept as-is otherwise."""
+    f = float(n)
+    return str(int(f)) if f == int(f) else f"{f:g}"
+
+
 def _annualized_value(amount, months_covered):
     """Returns either a flat number (full year / no annualization needed)
     or an Excel formula STRING that shows the annualization math in the
@@ -1736,6 +1748,28 @@ def _annualized_value(amount, months_covered):
     if months and months != 12:
         return f"={amount}/{months}*12"
     return amount
+
+
+def _itemized_value(line_amounts, total_amount, months_covered):
+    """Returns an Excel formula string that itemizes every individual P&L
+    line rolled into a category, instead of a single flat total — e.g.
+    "=954+450+359+47+158+4315+500+5881" for a full year, or
+    "=((270+975+300+325)/6)*12" for a partial/annualized period. Per
+    Krystle's request: same transparency already used for the rent roll
+    (=(3000+2800+3070+2735)/H17) — a reviewer should see every line that
+    was added together, not just the sum, so a wrong line is easy to spot
+    and fix without redoing the whole category. Falls back to the plain
+    _annualized_value (flat number or a bare /months*12 formula) if no
+    line_amounts were reported — e.g. an older categorization response
+    predating this field, or a category legitimately from one line."""
+    months = int(months_covered or 12)
+    amounts = [a for a in (line_amounts or []) if a not in (None, "")]
+    if amounts:
+        terms = "+".join(_fmt_num(a) for a in amounts)
+        if months and months != 12:
+            return f"=(({terms})/{months})*12"
+        return f"={terms}"
+    return _annualized_value(total_amount, months_covered)
 
 
 def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
@@ -1777,8 +1811,12 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
     if txn_type == "purchase":
         ws["B13"] = True
         ws["L6"] = True
+        # D27 = C13 (Purchase Price) for a purchase — confirmed by Reggie
+        # ("Kapag Purchase D27 = C13"). Written as a live formula rather
+        # than a copied number so it stays in sync if C13 is corrected
+        # by hand during review.
         if data.get("purchase_price"):
-            set_if("D27", data.get("purchase_price"))
+            ws["D27"] = "=C13"
     elif txn_type == "refinance":
         ws["B13"] = False
         # A refi has no purchase price, but D27 still needs a basis for the
@@ -1838,17 +1876,17 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
 
     prior_income = prior.get("income") or {}
     for key, row in income_cell_rows.items():
-        amt = (prior_income.get(key) or {}).get("amount", 0)
-        val = _annualized_value(amt, prior_months) if amt else None
-        if val is not None:
-            ws[f"C{row}"] = val
+        entry = prior_income.get(key) or {}
+        amt = entry.get("amount", 0)
+        if amt:
+            ws[f"C{row}"] = _itemized_value(entry.get("line_amounts"), amt, prior_months)
 
     current_income = current.get("income") or {}
     for key, row in income_cell_rows.items():
-        amt = (current_income.get(key) or {}).get("amount", 0)
-        val = _annualized_value(amt, current_months) if amt else None
-        if val is not None:
-            ws[f"D{row}"] = val
+        entry = current_income.get(key) or {}
+        amt = entry.get("amount", 0)
+        if amt:
+            ws[f"D{row}"] = _itemized_value(entry.get("line_amounts"), amt, current_months)
 
     # Expense actuals. G30:G33 (Fuel/Electric/Water/Trash) ARE also filled
     # here, as a rounded annualized actual (using the current year's
@@ -1860,16 +1898,18 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
     # Fee/G&A/Reserves stay pure formula, Prop Taxes/Insurance handled below).
     prior_expenses = prior.get("expenses") or {}
     for key, row in SIZER_EXPENSE_ROWS.items():
-        amt = (prior_expenses.get(key) or {}).get("amount", 0)
+        entry = prior_expenses.get(key) or {}
+        amt = entry.get("amount", 0)
         if amt:
-            ws[f"C{row}"] = _annualized_value(amt, prior_months)
+            ws[f"C{row}"] = _itemized_value(entry.get("line_amounts"), amt, prior_months)
 
     current_expenses = current.get("expenses") or {}
     for key, row in SIZER_EXPENSE_ROWS.items():
-        amt = (current_expenses.get(key) or {}).get("amount", 0)
+        entry = current_expenses.get(key) or {}
+        amt = entry.get("amount", 0)
         if not amt:
             continue
-        ws[f"D{row}"] = _annualized_value(amt, current_months)
+        ws[f"D{row}"] = _itemized_value(entry.get("line_amounts"), amt, current_months)
         if row in (30, 31, 32, 33):
             annualized_numeric = (amt / int(current_months or 12) * 12) if (current_months and current_months != 12) else amt
             ws[f"G{row}"] = round(annualized_numeric / 100) * 100
@@ -1911,17 +1951,26 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
         if unit.get("count"):
             ws[f"H{row}"] = unit["count"]
         ws[f"I{row}"] = label
-        # J (current rent) — shown as a "=total/H{row}" formula rather than
-        # a flat pre-computed average, per Reggie's request to see the
-        # computation, not just the final number. Mirrors the same logic
-        # already used for annualized income: hiding the total/count behind
-        # a flat average makes it harder to spot-check or adjust later.
-        # Falls back to a flat avg_rent if total_rent wasn't reported (e.g.
-        # an older categorization response before this field existed).
+        # J (current rent) — shown as a formula that sums each unit's
+        # actual rent, e.g. "=(3000+2800+3070+2735)/H17", matching PSC's
+        # own real Sizer convention (confirmed by Reggie against an actual
+        # completed file) rather than a flat pre-computed average. Hiding
+        # the individual unit rents behind a flat average makes it much
+        # harder to spot-check or adjust later if one unit's rent turns
+        # out to be wrong or a unit gets added/removed.
+        # Falls back to "=total/H{row}" if only a bucket total was
+        # reported (no per-unit list), then to a flat avg_rent if neither
+        # is available — e.g. an older categorization response predating
+        # these fields.
+        unit_rents = unit.get("unit_rents") or []
         total_rent = unit.get("total_rent")
         avg_rent = unit.get("avg_rent")
-        if total_rent and unit.get("count"):
-            ws[f"J{row}"] = f"={total_rent}/H{row}"
+        if unit_rents and unit.get("count"):
+            terms = "+".join(_fmt_num(r) for r in unit_rents if r not in (None, ""))
+            if terms:
+                ws[f"J{row}"] = f"=({terms})/H{row}"
+        elif total_rent and unit.get("count"):
+            ws[f"J{row}"] = f"={_fmt_num(total_rent)}/H{row}"
         elif avg_rent:
             ws[f"J{row}"] = avg_rent
         # K (market rent) intentionally left blank — categorization only
