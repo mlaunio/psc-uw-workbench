@@ -774,13 +774,6 @@
         <div><label class="field-label">Purchase Price</label><input type="text" id="sz-price" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;"></div>
         <div><label class="field-label">Existing Debt (if refi)</label><input type="text" id="sz-existingdebt" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;"></div>
         <div>
-          <label class="field-label">Expense Period</label>
-          <select id="sz-expensecol" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;background:#fff;">
-            <option value="D" selected>Current year (D column) — most common</option>
-            <option value="C">Prior full year (C column)</option>
-          </select>
-        </div>
-        <div>
           <label class="field-label">MF Sq Ft <span style="font-weight:400;color:var(--ink-muted);">(from appraisal/assessor, not rent roll)</span></label>
           <input type="text" id="sz-mfsqft" placeholder="Rent rolls rarely include this" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;">
         </div>
@@ -793,13 +786,17 @@
           </select>
         </div>
         <div>
-          <label class="field-label">Months Covered by P&amp;L <span style="font-weight:400;color:var(--ink-muted);">(for annualizing YTD)</span></label>
-          <input type="number" id="sz-monthscovered" value="12" min="1" max="12" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;">
+          <label class="field-label">Prior Year Months Covered <span style="font-weight:400;color:var(--ink-muted);">(Column C — almost always 12)</span></label>
+          <input type="number" id="sz-priormonths" value="12" min="1" max="12" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;">
+        </div>
+        <div>
+          <label class="field-label">Current Year Months Covered <span style="font-weight:400;color:var(--ink-muted);">(Column D — YTD if partial)</span></label>
+          <input type="number" id="sz-currentmonths" value="12" min="1" max="12" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;">
         </div>
       </div>
 
       <div style="font-size:11px;color:var(--ink-muted);margin-bottom:14px;line-height:1.5;background:#FCFCFA;border:0.5px solid var(--line);border-radius:8px;padding:8px 10px;">
-        ⚠️ Fills actual/reported income and expenses (annualized as a visible formula if the P&L is a partial year), plus the specific Baseline cells PSC's process confirms should be filled directly (Fuel/Electric/Water/Trash, rounded; Prop Tax rate + special assessments). Everything else in the Baseline column (R&M, Management Fee, G&A, Replacement Reserves, Insurance) stays formula-driven — open the file in Excel and review whether any of those need a manual override with better data before relying on the final number.
+        ⚠️ When two P&L periods are uploaded (a full prior year + a current/YTD year), each is categorized <strong>separately</strong> and mapped automatically — prior year → Column C, current year → Column D (annualized as a visible formula if partial). Fuel/Electric/Water/Trash Baseline cells (G30-G33) also get filled with a rounded annualized actual. Everything else in Baseline (R&M, Management Fee, G&A, Replacement Reserves, Insurance) stays formula-driven — open the file in Excel and review before relying on the final number.
       </div>
 
       <div class="section-eyebrow" style="margin-bottom:10px;">Rent Roll (unit type breakdown)</div>
@@ -1667,7 +1664,8 @@ saveBtn.addEventListener('click', async () => {
     document.getElementById('sz-price').value = r.purchase_price || '';
     document.getElementById('sz-existingdebt').value = r.existing_debt || '';
     if (r.transaction_type) document.getElementById('sz-txntype').value = r.transaction_type;
-    if (r.months_covered) document.getElementById('sz-monthscovered').value = r.months_covered;
+    if (r.prior_year_months_covered) document.getElementById('sz-priormonths').value = r.prior_year_months_covered;
+    if (r.current_year_months_covered) document.getElementById('sz-currentmonths').value = r.current_year_months_covered;
 
     // Rent roll table
     const rr = r.rent_roll || [];
@@ -1718,7 +1716,10 @@ saveBtn.addEventListener('click', async () => {
       taxEl.style.display = 'none';
     }
 
-    // Expense table
+    // Expense tables — TWO separate tables, prior year (Column C) and
+    // current year (Column D), each categorized independently. This fixes
+    // a real bug where uploading both a 2025 and 2026 P&L together could
+    // let one period's numbers bleed into the other.
     const labels = {
       prop_taxes: 'Property Taxes', insurance: 'Insurance', fuel: 'Fuel',
       electric: 'Electric', water_sewer: 'Water / Sewer', trash: 'Trash',
@@ -1727,26 +1728,37 @@ saveBtn.addEventListener('click', async () => {
       general_admin: 'G & A', misc_1: 'Miscellaneous', misc_2: 'Miscellaneous',
       replacement_reserves: 'Replacement Reserves',
     };
-    const exp = r.expenses || {};
+
+    function renderExpenseTable(period, exp) {
+      return `
+        <table style="width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:12px;">
+          <tr style="background:var(--gold-light);">
+            <th style="text-align:left;padding:6px 8px;border:0.5px solid var(--line);">Category</th>
+            <th style="text-align:right;padding:6px 8px;border:0.5px solid var(--line);">Amount</th>
+            <th style="text-align:left;padding:6px 8px;border:0.5px solid var(--line);">Source Line(s)</th>
+          </tr>
+          ${Object.keys(labels).map(key => {
+            const e = exp[key] || {};
+            const sources = (e.source_lines || []).join(' · ') || '—';
+            return `
+              <tr>
+                <td style="padding:5px 8px;border:0.5px solid var(--line);">${labels[key]}</td>
+                <td style="padding:5px 8px;border:0.5px solid var(--line);text-align:right;"><input type="number" value="${e.amount||0}" onchange="sizerUpdateExpense('${period}','${key}',this.value)" style="width:90px;border:none;text-align:right;font-size:12.5px;background:transparent;"></td>
+                <td style="padding:5px 8px;border:0.5px solid var(--line);font-size:11px;color:var(--ink-soft);">${sources}</td>
+              </tr>`;
+          }).join('')}
+        </table>`;
+    }
+
+    const prior = r.prior_year_data || {};
+    const current = r.current_year_data || {};
     const expTable = document.getElementById('sz-expense-table');
     expTable.innerHTML = `
-      <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
-        <tr style="background:var(--gold-light);">
-          <th style="text-align:left;padding:6px 8px;border:0.5px solid var(--line);">Category</th>
-          <th style="text-align:right;padding:6px 8px;border:0.5px solid var(--line);">Amount</th>
-          <th style="text-align:left;padding:6px 8px;border:0.5px solid var(--line);">Source Line(s)</th>
-        </tr>
-        ${Object.keys(labels).map(key => {
-          const e = exp[key] || {};
-          const sources = (e.source_lines || []).join(' · ') || '—';
-          return `
-            <tr>
-              <td style="padding:5px 8px;border:0.5px solid var(--line);">${labels[key]}</td>
-              <td style="padding:5px 8px;border:0.5px solid var(--line);text-align:right;"><input type="number" value="${e.amount||0}" onchange="sizerUpdateExpense('${key}',this.value)" style="width:90px;border:none;text-align:right;font-size:12.5px;background:transparent;"></td>
-              <td style="padding:5px 8px;border:0.5px solid var(--line);font-size:11px;color:var(--ink-soft);">${sources}</td>
-            </tr>`;
-        }).join('')}
-      </table>`;
+      <div style="font-size:11.5px;font-weight:600;color:var(--ink-soft);margin-bottom:6px;">Prior Year — Column C</div>
+      ${renderExpenseTable('prior', prior.expenses || {})}
+      <div style="font-size:11.5px;font-weight:600;color:var(--ink-soft);margin-bottom:6px;">Current Year — Column D</div>
+      ${renderExpenseTable('current', current.expenses || {})}
+    `;
 
     const unmapped = r.unmapped_lines || [];
     const unmappedEl = document.getElementById('sz-unmapped');
@@ -1781,9 +1793,12 @@ saveBtn.addEventListener('click', async () => {
     if (!sizerResult.rent_roll) return;
     sizerResult.rent_roll[i][key] = (key === 'unit_type') ? val : Number(val);
   };
-  window.sizerUpdateExpense = function(key, val) {
-    if (!sizerResult.expenses[key]) sizerResult.expenses[key] = {};
-    sizerResult.expenses[key].amount = Number(val);
+  window.sizerUpdateExpense = function(period, key, val) {
+    const bucket = period === 'prior' ? 'prior_year_data' : 'current_year_data';
+    if (!sizerResult[bucket]) sizerResult[bucket] = { income: {}, expenses: {} };
+    if (!sizerResult[bucket].expenses) sizerResult[bucket].expenses = {};
+    if (!sizerResult[bucket].expenses[key]) sizerResult[bucket].expenses[key] = {};
+    sizerResult[bucket].expenses[key].amount = Number(val);
   };
 
   window.sizerGenerate = async function() {
@@ -1804,10 +1819,10 @@ saveBtn.addEventListener('click', async () => {
       loan_amount_requested: document.getElementById('sz-loanamt').value,
       purchase_price: document.getElementById('sz-price').value,
       existing_debt: document.getElementById('sz-existingdebt').value,
-      expense_column: document.getElementById('sz-expensecol').value,
+      prior_year_months_covered: parseInt(document.getElementById('sz-priormonths').value) || 12,
+      current_year_months_covered: parseInt(document.getElementById('sz-currentmonths').value) || 12,
       mf_sqft: document.getElementById('sz-mfsqft').value,
       transaction_type: document.getElementById('sz-txntype').value,
-      months_covered: parseInt(document.getElementById('sz-monthscovered').value) || 12,
     };
 
     try {

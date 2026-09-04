@@ -1546,24 +1546,33 @@ PART 4 — TAX BILL EXTRACTION (only if a tax bill document is provided)
 If a property tax bill is among the uploaded documents, extract: the tax rate / mill rate (as a plain decimal, e.g. 0.011174 not "1.1174%"), and any special assessments, fixed charges, or Mello-Roos line items shown separately from the base tax rate (these get added on top of the rate-based calculation, not folded into it). If no tax bill was provided, leave these fields empty rather than guessing from the P&L's property tax expense line, which is a different, less precise source for this specific purpose.
 
 PART 5 — INCOME EXTRACTION (from the P&L — separate from the rent roll's per-unit rents)
-The P&L reports actual historical income, which is a different, complementary figure from the rent roll's current in-place rents. Extract three income categories from the P&L's income section:
+The P&L reports actual historical income, which is a different, complementary figure from the rent roll's current in-place rents. Extract three income categories from each P&L period's income section:
 - residential_gpi: total rent income collected (the P&L's total "Rent Income" line — residential rent only, not laundry/parking/other)
 - other_income: laundry, parking, storage, or other miscellaneous income lines, summed together — this includes tenant-paid reimbursement income like "Repairs Income" (confirmed convention, verified against a real completed Sizer: a P&L line like "Repairs Income" — money collected from tenants for repairs, not rent — belongs in other_income, not folded into residential_gpi and not treated as an expense offset)
 - rubs: utility reimbursement / RUBS / "Ratio Utility Billing System" income, if a separate line exists (this is income the property collects from tenants for utilities — distinct from other_income)
-If the P&L doesn't separate these clearly, do your best to categorize each income line into the closest of these three buckets and show your source lines the same way you do for expenses.
+If a P&L doesn't separate these clearly, do your best to categorize each income line into the closest of these three buckets and show your source lines the same way you do for expenses.
 
-PART 6 — TRANSACTION TYPE AND PERIOD COVERED
+PART 6 — TWO SEPARATE PERIODS, NOT ONE BLENDED SET (important — this is where errors happen if rushed)
+The Sizer has two actual/reported columns: C (prior full year) and D (current year, possibly partial/YTD). When you're given P&Ls for TWO different periods (e.g. a full-year 2025 P&L and a partial-year 2026 YTD P&L), you MUST categorize each period SEPARATELY and keep them in their own output blocks — never blend, average, or let one period's numbers bleed into the other's. Each period gets its own complete income + expenses breakdown, sourced only from that period's own document(s).
+
+- prior_year_data: categorize using ONLY the older/full-year P&L. This maps to Sizer column C. Report prior_year_months_covered (almost always 12 for a completed prior year).
+- current_year_data: categorize using ONLY the newer/most-recent P&L. This maps to Sizer column D. Report current_year_months_covered — how many months of actual data it covers (a full calendar year is 12; January through August is 8). A partial-year current_year P&L still gets categorized as its own real reported total here — do NOT annualize it yourself, that math happens downstream from current_year_months_covered; just report the actual dollar amounts as stated in that period's document.
+
+If only one P&L period was provided, fill in current_year_data only and leave prior_year_data as all zeros/empty — do not fabricate a second period that doesn't exist in the documents.
+
+PART 7 — DOCUMENT SOURCE RULES FOR ENTITY/DEAL INFO (important — a common mistake)
+sponsor_name and borrowing_entity must come from a document that actually states who the NEW borrower/applicant is — a Financing Quote, Loan Application, Letter of Interest, or Purchase Agreement/Counter Offer naming the buyer. NEVER pull these from a Title Profile — a Title Profile shows the CURRENT recorded owner (the seller, in a purchase transaction, or the existing owner in a refinance), which is a different party from the prospective borrower and would be actively wrong to use here. If no document states the actual borrower/sponsor name, leave these fields empty rather than guessing from the Title Profile's ownership record.
+
+purchase_price and existing_debt may reasonably come from a Title Profile (recorded sale price, recorded liens) if no better source states them, but sponsor_name/borrowing_entity specifically must not.
+
 Determine transaction_type — "purchase" if the documents describe an acquisition (offer memorandum, purchase contract, counter offer), or "refinance" if they describe refinancing existing debt. Leave "" if genuinely unclear.
-
-Determine months_covered — for whichever P&L period represents the current/most-recent year (the one that should map to the Sizer's YTD/Annualized column), count how many months of actual data it covers. A full calendar year is 12. A P&L covering January through August is 8. This drives annualization — a partial-year P&L must be annualized (divided by months covered, multiplied by 12) rather than used as a raw partial-year total, since a partial year of expenses/income understates the true annual figure.
-
-Also extract, if stated anywhere in the documents: property address, sponsor/applicant (guarantor) name, borrowing entity name, purchase price, loan amount requested, existing debt balance (if a refinance).
 
 OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
 {
   "property_address": "", "sponsor_name": "", "borrowing_entity": "",
   "purchase_price": "", "loan_amount_requested": "", "existing_debt": "",
-  "transaction_type": "", "months_covered": 12,
+  "transaction_type": "",
+  "prior_year_months_covered": 12, "current_year_months_covered": 12,
   "tax_mill_rate": "", "tax_special_assessments": "",
   "rent_roll": [
     {"unit_type": "1bdrm", "count": 0, "avg_sf": 0, "avg_rent": 0}
@@ -1571,34 +1580,60 @@ OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
   "flagged_units": [
     {"unit": "509 D", "unit_type": "2bdrm", "stated_rent": 700, "bucket_avg_excluding": 2088.75, "note": "Possible comped/staff unit — rent far below others of this type. Verify whether market rent should be substituted."}
   ],
-  "income": {
-    "residential_gpi": {"amount": 0, "source_lines": []},
-    "other_income":    {"amount": 0, "source_lines": []},
-    "rubs":            {"amount": 0, "source_lines": []}
+  "prior_year_data": {
+    "income": {
+      "residential_gpi": {"amount": 0, "source_lines": []},
+      "other_income":    {"amount": 0, "source_lines": []},
+      "rubs":            {"amount": 0, "source_lines": []}
+    },
+    "expenses": {
+      "prop_taxes":           {"amount": 0, "source_lines": ["Original P&L line: $X"]},
+      "insurance":            {"amount": 0, "source_lines": []},
+      "fuel":                 {"amount": 0, "source_lines": []},
+      "electric":             {"amount": 0, "source_lines": []},
+      "water_sewer":          {"amount": 0, "source_lines": []},
+      "trash":                {"amount": 0, "source_lines": []},
+      "repairs_maintenance":  {"amount": 0, "source_lines": []},
+      "management_fee":       {"amount": 0, "source_lines": []},
+      "payroll":              {"amount": 0, "source_lines": []},
+      "advertising":          {"amount": 0, "source_lines": []},
+      "legal_audit":          {"amount": 0, "source_lines": []},
+      "general_admin":        {"amount": 0, "source_lines": []},
+      "misc_1":               {"amount": 0, "source_lines": []},
+      "misc_2":               {"amount": 0, "source_lines": []},
+      "replacement_reserves": {"amount": 0, "source_lines": []}
+    }
   },
-  "expenses": {
-    "prop_taxes":           {"amount": 0, "source_lines": ["Original P&L line: $X"]},
-    "insurance":            {"amount": 0, "source_lines": []},
-    "fuel":                 {"amount": 0, "source_lines": []},
-    "electric":             {"amount": 0, "source_lines": []},
-    "water_sewer":          {"amount": 0, "source_lines": []},
-    "trash":                {"amount": 0, "source_lines": []},
-    "repairs_maintenance":  {"amount": 0, "source_lines": []},
-    "management_fee":       {"amount": 0, "source_lines": []},
-    "payroll":              {"amount": 0, "source_lines": []},
-    "advertising":          {"amount": 0, "source_lines": []},
-    "legal_audit":          {"amount": 0, "source_lines": []},
-    "general_admin":        {"amount": 0, "source_lines": []},
-    "misc_1":               {"amount": 0, "source_lines": []},
-    "misc_2":               {"amount": 0, "source_lines": []},
-    "replacement_reserves": {"amount": 0, "source_lines": []}
+  "current_year_data": {
+    "income": {
+      "residential_gpi": {"amount": 0, "source_lines": []},
+      "other_income":    {"amount": 0, "source_lines": []},
+      "rubs":            {"amount": 0, "source_lines": []}
+    },
+    "expenses": {
+      "prop_taxes":           {"amount": 0, "source_lines": []},
+      "insurance":            {"amount": 0, "source_lines": []},
+      "fuel":                 {"amount": 0, "source_lines": []},
+      "electric":             {"amount": 0, "source_lines": []},
+      "water_sewer":          {"amount": 0, "source_lines": []},
+      "trash":                {"amount": 0, "source_lines": []},
+      "repairs_maintenance":  {"amount": 0, "source_lines": []},
+      "management_fee":       {"amount": 0, "source_lines": []},
+      "payroll":              {"amount": 0, "source_lines": []},
+      "advertising":          {"amount": 0, "source_lines": []},
+      "legal_audit":          {"amount": 0, "source_lines": []},
+      "general_admin":        {"amount": 0, "source_lines": []},
+      "misc_1":               {"amount": 0, "source_lines": []},
+      "misc_2":               {"amount": 0, "source_lines": []},
+      "replacement_reserves": {"amount": 0, "source_lines": []}
+    }
   },
-  "unmapped_lines": ["any P&L line that didn't fit a category, with its amount"],
-  "excluded_lines": ["Line text and amount for financing/balance-sheet/non-operating items — Mortgage Interest, Owner Draw, Prepaids, Deposits, Application Fee, Late Fee, etc. — intentionally left out of every category"],
-  "capitalized_lines": [{"line": "New Appliances: $X", "tag": "Capitalized"}, {"line": "Roof Repair: $Y", "tag": "Cap Ex"}]
+  "unmapped_lines": ["any P&L line that didn't fit a category, with its amount — prefix with which period, e.g. '2026: Line text: $X'"],
+  "excluded_lines": ["Line text and amount for financing/balance-sheet/non-operating items — Mortgage Interest, Owner Draw, Prepaids, Deposits, Application Fee, Late Fee, etc. — intentionally left out of every category, prefixed with which period"],
+  "capitalized_lines": [{"line": "New Appliances: $X", "tag": "Capitalized", "period": "2026"}]
 }
 
-Use 0 (not empty string) for expense/income amounts and rent_roll/flagged_units numeric fields with no matching data. Use "" for text fields not found in the documents. months_covered defaults to 12 if the P&L is a full year or you can't determine otherwise. Never fabricate a number that isn't traceable to a source line."""
+Use 0 (not empty string) for expense/income amounts and rent_roll/flagged_units numeric fields with no matching data. Use "" for text fields not found in the documents. Never fabricate a number that isn't traceable to a source line."""
 
 
 def call_claude_sizer_categorize(content_blocks: list) -> dict:
@@ -1734,8 +1769,6 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
     elif txn_type == "refinance":
         ws["B13"] = False
 
-    months_covered = data.get("months_covered") or 12
-
     rent_roll = data.get("rent_roll") or []
     total_units = sum(int(u.get("count") or 0) for u in rent_roll)
     if total_units:
@@ -1756,44 +1789,63 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
         if total_sf:
             ws["G7"] = round(total_sf)
 
-    # Income actuals — C17/D17 Residential GPI, C24/D24 Other Income,
-    # C25/D25 RUBS. These are SEPARATE from the H/J rent-roll rows below:
-    # this is the P&L's actual historical income (feeds the "actual" NOI
-    # column), while H/J rows 17-25 feed the "Baseline" G17 GPI from
-    # current in-place rents. Both exist side by side in the real Sizer.
-    income = data.get("income") or {}
-    col = data.get("expense_column", "D")
-    income_cell_rows = {"residential_gpi": 17, "other_income": 24, "rubs": 25}
-    for key, row in income_cell_rows.items():
-        amt = (income.get(key) or {}).get("amount", 0)
-        val = _annualized_value(amt, months_covered) if col == "D" else (amt or None)
-        if val is not None:
-            ws[f"{col}{row}"] = val
-
-    # Expense actuals — column C (prior full year) or D (current year), per
-    # caller. Default is D: verified against a real completed Sizer that D
-    # is the column actually populated in practice. When the P&L is a
-    # partial year (months_covered != 12), write the annualization as a
-    # visible formula, not a pre-computed number, per explicit instruction.
+    # Income + expense actuals — C = prior full year, D = current year
+    # (possibly partial/YTD). Each period is now categorized SEPARATELY by
+    # the AI (prior_year_data / current_year_data), fixing a real bug where
+    # a single blended categorization pass could bleed one period's numbers
+    # into the other when two P&Ls of different years were uploaded
+    # together. Column mapping is deterministic now — no manual dropdown
+    # needed: prior year always -> C, current year always -> D (annualized
+    # via current_year_months_covered if partial).
     #
-    # G30:G33 (Fuel/Electric/Water/Trash) ARE filled here too, as a rounded
-    # annualized actual — per PSC's own written process ("amount close to
-    # actual 12 months or annualized YTD 2026, rounded off"). This is a
-    # deliberate, confirmed exception to the general "never touch column G"
-    # rule — those 4 categories are meant to be filled as standard practice,
-    # unlike the rest of column G (R&M/Mgmt Fee/G&A/Reserves stay pure
-    # formula, Prop Taxes/Insurance are handled separately below).
-    expenses = data.get("expenses") or {}
+    # Income cells: C17/D17 Residential GPI, C24/D24 Other Income, C25/D25
+    # RUBS. These are SEPARATE from the H/J rent-roll rows below: this is
+    # the P&L's actual historical income (feeds the "actual" NOI column),
+    # while H/J rows 17-25 feed the "Baseline" G17 GPI from current
+    # in-place rents. Both exist side by side in the real Sizer.
+    income_cell_rows = {"residential_gpi": 17, "other_income": 24, "rubs": 25}
+
+    prior = data.get("prior_year_data") or {}
+    current = data.get("current_year_data") or {}
+    prior_months = data.get("prior_year_months_covered") or 12
+    current_months = data.get("current_year_months_covered") or 12
+
+    prior_income = prior.get("income") or {}
+    for key, row in income_cell_rows.items():
+        amt = (prior_income.get(key) or {}).get("amount", 0)
+        val = _annualized_value(amt, prior_months) if amt else None
+        if val is not None:
+            ws[f"C{row}"] = val
+
+    current_income = current.get("income") or {}
+    for key, row in income_cell_rows.items():
+        amt = (current_income.get(key) or {}).get("amount", 0)
+        val = _annualized_value(amt, current_months) if amt else None
+        if val is not None:
+            ws[f"D{row}"] = val
+
+    # Expense actuals. G30:G33 (Fuel/Electric/Water/Trash) ARE also filled
+    # here, as a rounded annualized actual (using the current year's
+    # figures — the most recent, most relevant data point) — per PSC's own
+    # written process ("amount close to actual 12 months or annualized YTD
+    # 2026, rounded off"). This is a deliberate, confirmed exception to the
+    # general "never touch column G" rule — those 4 categories are meant to
+    # be filled as standard practice, unlike the rest of column G (R&M/Mgmt
+    # Fee/G&A/Reserves stay pure formula, Prop Taxes/Insurance handled below).
+    prior_expenses = prior.get("expenses") or {}
     for key, row in SIZER_EXPENSE_ROWS.items():
-        amt = (expenses.get(key) or {}).get("amount", 0)
+        amt = (prior_expenses.get(key) or {}).get("amount", 0)
+        if amt:
+            ws[f"C{row}"] = _annualized_value(amt, prior_months)
+
+    current_expenses = current.get("expenses") or {}
+    for key, row in SIZER_EXPENSE_ROWS.items():
+        amt = (current_expenses.get(key) or {}).get("amount", 0)
         if not amt:
             continue
-        val = _annualized_value(amt, months_covered) if col == "D" else amt
-        ws[f"{col}{row}"] = val
-
-        # G30-G33 baseline utility mirror — rounded to nearest $100
+        ws[f"D{row}"] = _annualized_value(amt, current_months)
         if row in (30, 31, 32, 33):
-            annualized_numeric = (amt / int(months_covered or 12) * 12) if (months_covered and months_covered != 12) else amt
+            annualized_numeric = (amt / int(current_months or 12) * 12) if (current_months and current_months != 12) else amt
             ws[f"G{row}"] = round(annualized_numeric / 100) * 100
 
     # Tax rate (G27) and fixed charges added into the Prop Tax formula (G28).
