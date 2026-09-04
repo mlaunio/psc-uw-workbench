@@ -1532,7 +1532,7 @@ If a line genuinely doesn't fit any category, isn't one of the excluded/capitali
 PART 2 — RENT ROLL EXTRACTION
 Real rent rolls list one row per unit (unit number, tenant, unit type, rent) rather than pre-aggregated totals — you must aggregate them yourself by unit type. Unit type labels vary by source ("2 Bd 1 Ba", "2BR/1BA", "2 bed", etc.) — normalize every unit into exactly one of these four buckets based on bedroom count: "studio", "1bdrm", "2bdrm", "3bdrm". If a unit type genuinely doesn't fit (e.g. 4-bedroom, or a labeled unit type you can't confidently map), use the original label as-is rather than forcing it into the wrong bucket.
 
-For each bucket, report: unit count, average current monthly rent (mean of that bucket's actual current rents — use the "current rent" column, not asking/market rent, if both are present), and average unit square footage ONLY if the rent roll actually states square footage per unit. Many rent rolls do NOT include square footage — if none is present anywhere in the document, use 0 for avg_sf rather than estimating or fabricating a number. Total building square footage typically comes from an appraisal or county assessor record, not the rent roll — do not guess it.
+For each bucket, report: unit count, total current monthly rent (the sum of that bucket's actual current rents — use the "current rent" column, not asking/market rent, if both are present) AND average current monthly rent (total ÷ count, for convenience/sanity-checking), and average unit square footage ONLY if the rent roll actually states square footage per unit. Many rent rolls do NOT include square footage — if none is present anywhere in the document, use 0 for avg_sf rather than estimating or fabricating a number. Total building square footage typically comes from an appraisal or county assessor record, not the rent roll — do not guess it.
 
 PART 3 — COMPED / STAFF UNIT DETECTION (important — do not skip this)
 Onsite managers or maintenance staff are sometimes housed in a unit at a token or reduced rent as part of their compensation. This unit's actual rent is NOT representative market income and, if silently averaged in with the rest of its unit type, understates the property's income potential.
@@ -1549,9 +1549,11 @@ If a property tax bill is among the uploaded documents, extract two things:
 
 2. tax_special_assessments — dollar amount of special assessments / fixed charges / Mello-Roos shown SEPARATELY from the base ad valorem tax (these get added on top of the rate-based calculation, never folded into it). Real county bills commonly print this as its own labeled section with its own line items and its own subtotal — e.g. a section titled something like "Fixed Charge Special Assessments" or "Fixed Charge Special Assessment Breakdown," listing several individual charges (water availability, standby fees, disease/vector control, mosquito surveillance, CFD/Mello-Roos, lighting/landscape district, etc.) each with its own small dollar amount, followed by that section's own "Total" — that section total (NOT the bill's overall "Total Amount Due," which also includes the ad valorem tax itself) is the number that goes in tax_special_assessments. Do not hand-sum the individual line items yourself if the document already prints a subtotal for that section — use the printed subtotal, and only sum the line items yourself if no such subtotal is printed.
 
-MULTI-PARCEL CAUTION (important): some tax bills cover more than one parcel/APN on a single document (e.g. a shared driveway parcel, or a bill listing multiple properties together). If the tax bill states or implies more than one parcel is included in the figures shown, do NOT guess which portion belongs to the subject property — leave both tax_mill_rate and tax_special_assessments empty, and say so plainly in their source fields (e.g. "Bill appears to cover multiple parcels — amount not isolated to subject property, needs manual entry") so a human enters the correct number instead of the tool silently guessing.
+MULTI-PARCEL CAUTION (important): some tax bills or title profiles cover more than one parcel/APN on a single document (e.g. a shared driveway parcel, or a bill listing multiple properties together). If the document states or implies more than one parcel is included in the figures shown, do NOT guess which portion belongs to the subject property — leave tax_mill_rate, tax_special_assessments, AND tax_assessed_value empty, and say so plainly in their source fields (e.g. "Bill appears to cover multiple parcels — amount not isolated to subject property, needs manual entry") so a human enters the correct number instead of the tool silently guessing.
 
-For both fields, also return a short verbatim source quote (tax_mill_rate_source / tax_special_assessments_source below) — the exact line or section total text you read this from, e.g. "Fixed Charge Special Assessments Total: $49.22" — so the number is verifiable at a glance during review, the same way source_lines work for expense categorization. If a field is left blank, its _source field should say why (e.g. "no rate printed on bill", "multiple parcels — needs manual entry", "no tax bill provided").
+3. tax_assessed_value — the property's total assessed value, i.e. Land value + Improvement value (sometimes labeled "L&I" on a Title Profile's tax/assessment section, or printed as separate "Land Values" / "Improvement Values" lines on a Tax Bill that you add together). This matters specifically for REFINANCE deals: a refi has no purchase price to use as the Sizer's Prop Tax basis (D27), so the assessed value fills that role instead. Look for this on either a Title Profile (usually has an explicit tax/assessment section with Land + Improvements broken out) or a Tax Bill (Land Values + Improvement Values lines, sometimes with a "Net Value" line that is exactly that sum after exemptions — if a Net Value / Net Taxable Value line is printed and no exemption applies, you can use it directly instead of re-adding Land + Improvement yourself). If exemptions are present (e.g. a Homeowner Exemption), use the value BEFORE the exemption is subtracted, since exemptions are personal to the current owner and won't carry over to a new borrower. Leave tax_assessed_value blank if neither document states Land/Improvement values clearly, rather than estimating from the purchase price or the tax bill's bottom-line amount due.
+
+For all three fields, also return a short verbatim source quote (tax_mill_rate_source / tax_special_assessments_source / tax_assessed_value_source below) — the exact line or section total text you read this from, e.g. "Fixed Charge Special Assessments Total: $49.22" — so the number is verifiable at a glance during review, the same way source_lines work for expense categorization. If a field is left blank, its _source field should say why (e.g. "no rate printed on bill", "multiple parcels — needs manual entry", "no tax bill provided", "no Title Profile or Tax Bill provided").
 
 If no tax bill was provided at all, leave all four of these fields empty rather than guessing from the P&L's property tax expense line, which is a different, less precise source for this specific purpose.
 
@@ -1583,10 +1585,10 @@ OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
   "purchase_price": "", "loan_amount_requested": "", "existing_debt": "",
   "transaction_type": "",
   "prior_year_months_covered": 12, "current_year_months_covered": 12,
-  "tax_mill_rate": "", "tax_special_assessments": "",
-  "tax_mill_rate_source": "", "tax_special_assessments_source": "",
+  "tax_mill_rate": "", "tax_special_assessments": "", "tax_assessed_value": "",
+  "tax_mill_rate_source": "", "tax_special_assessments_source": "", "tax_assessed_value_source": "",
   "rent_roll": [
-    {"unit_type": "1bdrm", "count": 0, "avg_sf": 0, "avg_rent": 0}
+    {"unit_type": "1bdrm", "count": 0, "avg_sf": 0, "total_rent": 0, "avg_rent": 0}
   ],
   "flagged_units": [
     {"unit": "509 D", "unit_type": "2bdrm", "stated_rent": 700, "bucket_avg_excluding": 2088.75, "note": "Possible comped/staff unit — rent far below others of this type. Verify whether market rent should be substituted."}
@@ -1779,6 +1781,19 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
             set_if("D27", data.get("purchase_price"))
     elif txn_type == "refinance":
         ws["B13"] = False
+        # A refi has no purchase price, but D27 still needs a basis for the
+        # G28 Prop Tax formula (=D27*G27) to mean anything. Reggie flagged
+        # this was coming out blank on real refi files — the fix is the
+        # assessed value (Land + Improvements, often labeled "L&I" on a
+        # Title Profile's tax section, or "Land Values"/"Improvement Values"
+        # on a Tax Bill) is exactly the basis a refi's prop tax is computed
+        # from. tax_assessed_value below is the AI-extracted sum of those.
+        assessed_val = data.get("tax_assessed_value")
+        if assessed_val:
+            try:
+                ws["D27"] = float(str(assessed_val).replace(",", "").replace("$", ""))
+            except ValueError:
+                pass
 
     rent_roll = data.get("rent_roll") or []
     total_units = sum(int(u.get("count") or 0) for u in rent_roll)
@@ -1896,8 +1911,19 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
         if unit.get("count"):
             ws[f"H{row}"] = unit["count"]
         ws[f"I{row}"] = label
-        if unit.get("avg_rent"):
-            ws[f"J{row}"] = unit["avg_rent"]
+        # J (current rent) — shown as a "=total/H{row}" formula rather than
+        # a flat pre-computed average, per Reggie's request to see the
+        # computation, not just the final number. Mirrors the same logic
+        # already used for annualized income: hiding the total/count behind
+        # a flat average makes it harder to spot-check or adjust later.
+        # Falls back to a flat avg_rent if total_rent wasn't reported (e.g.
+        # an older categorization response before this field existed).
+        total_rent = unit.get("total_rent")
+        avg_rent = unit.get("avg_rent")
+        if total_rent and unit.get("count"):
+            ws[f"J{row}"] = f"={total_rent}/H{row}"
+        elif avg_rent:
+            ws[f"J{row}"] = avg_rent
         # K (market rent) intentionally left blank — categorization only
         # extracts current/actual rent, never fabricates a market estimate.
 
