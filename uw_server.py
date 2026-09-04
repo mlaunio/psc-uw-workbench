@@ -1542,8 +1542,18 @@ For every unit type bucket with more than one unit, compare each individual unit
 - Add an entry to the "flagged_units" list identifying the unit number/tenant, its stated rent, the bucket average without it, and a note that this looks like a possible comped/staff unit — the person should verify whether market rent should be substituted for this unit before finalizing the Sizer inputs, since a manager unit's true economic rent is normally the market rate, not the reduced actual rent paid.
 If you're not confident a low rent is actually anomalous (e.g. it could just be a long-tenured rent-controlled tenant, common and NOT necessarily a comped unit), still flag it as "possible outlier — confirm reason" rather than silently excluding it, so the human decides either way. Never make this decision invisibly.
 
-PART 4 — TAX BILL EXTRACTION (only if a tax bill document is provided)
-If a property tax bill is among the uploaded documents, extract: the tax rate / mill rate (as a plain decimal, e.g. 0.011174 not "1.1174%"), and any special assessments, fixed charges, or Mello-Roos line items shown separately from the base tax rate (these get added on top of the rate-based calculation, not folded into it). If no tax bill was provided, leave these fields empty rather than guessing from the P&L's property tax expense line, which is a different, less precise source for this specific purpose.
+PART 4 — TAX BILL EXTRACTION (only if a tax bill document is provided — treat this as a source for human review, not a number to trust blindly; tax bill formats vary a lot between counties)
+If a property tax bill is among the uploaded documents, extract two things:
+
+1. tax_mill_rate — the tax rate as a plain decimal (e.g. 0.011174, not "1.1174%"). Only fill this if a rate is actually printed on the bill. Many county tax bills never print a rate at all (only dollar totals) — if you cannot find one stated, leave tax_mill_rate as "" rather than back-calculating or estimating one. Leaving it blank is the correct, expected outcome most of the time.
+
+2. tax_special_assessments — dollar amount of special assessments / fixed charges / Mello-Roos shown SEPARATELY from the base ad valorem tax (these get added on top of the rate-based calculation, never folded into it). Real county bills commonly print this as its own labeled section with its own line items and its own subtotal — e.g. a section titled something like "Fixed Charge Special Assessments" or "Fixed Charge Special Assessment Breakdown," listing several individual charges (water availability, standby fees, disease/vector control, mosquito surveillance, CFD/Mello-Roos, lighting/landscape district, etc.) each with its own small dollar amount, followed by that section's own "Total" — that section total (NOT the bill's overall "Total Amount Due," which also includes the ad valorem tax itself) is the number that goes in tax_special_assessments. Do not hand-sum the individual line items yourself if the document already prints a subtotal for that section — use the printed subtotal, and only sum the line items yourself if no such subtotal is printed.
+
+MULTI-PARCEL CAUTION (important): some tax bills cover more than one parcel/APN on a single document (e.g. a shared driveway parcel, or a bill listing multiple properties together). If the tax bill states or implies more than one parcel is included in the figures shown, do NOT guess which portion belongs to the subject property — leave both tax_mill_rate and tax_special_assessments empty, and say so plainly in their source fields (e.g. "Bill appears to cover multiple parcels — amount not isolated to subject property, needs manual entry") so a human enters the correct number instead of the tool silently guessing.
+
+For both fields, also return a short verbatim source quote (tax_mill_rate_source / tax_special_assessments_source below) — the exact line or section total text you read this from, e.g. "Fixed Charge Special Assessments Total: $49.22" — so the number is verifiable at a glance during review, the same way source_lines work for expense categorization. If a field is left blank, its _source field should say why (e.g. "no rate printed on bill", "multiple parcels — needs manual entry", "no tax bill provided").
+
+If no tax bill was provided at all, leave all four of these fields empty rather than guessing from the P&L's property tax expense line, which is a different, less precise source for this specific purpose.
 
 PART 5 — INCOME EXTRACTION (from the P&L — separate from the rent roll's per-unit rents)
 The P&L reports actual historical income, which is a different, complementary figure from the rent roll's current in-place rents. Extract three income categories from each P&L period's income section:
@@ -1574,6 +1584,7 @@ OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
   "transaction_type": "",
   "prior_year_months_covered": 12, "current_year_months_covered": 12,
   "tax_mill_rate": "", "tax_special_assessments": "",
+  "tax_mill_rate_source": "", "tax_special_assessments_source": "",
   "rent_roll": [
     {"unit_type": "1bdrm", "count": 0, "avg_sf": 0, "avg_rent": 0}
   ],
