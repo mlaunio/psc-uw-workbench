@@ -1492,8 +1492,8 @@ The Sizer has exactly these 15 fixed expense categories. Real P&Ls often have 20
 - water_sewer (water, sewer)
 - trash (trash removal, waste hauling)
 - repairs_maintenance (R&M — see confirmed examples below)
-- management_fee (property management fee — NOT payroll)
-- payroll (on-site staff wages/salaries, resident manager, offsite manager salary — NOT the management FEE paid to a management company)
+- management_fee (property management fee — see confirmed examples below — NOT payroll)
+- payroll (on-site staff wages/salaries, resident manager — NOT the management FEE paid to a management company, even when the P&L line's label contains the word "manager"; see management_fee examples below for the distinction)
 - advertising (advertising/marketing ONLY — do not bundle bank charges or telephone into this; see general_admin)
 - legal_audit (legal, audit, professional fees)
 - general_admin (G&A — see confirmed examples below)
@@ -1502,8 +1502,9 @@ The Sizer has exactly these 15 fixed expense categories. Real P&Ls often have 20
 - replacement_reserves (capital reserves, replacement reserves as a P&L line item itself — NOT one-time capital expenditures, which are excluded entirely, see below)
 
 CONFIRMED PSC MAPPING CONVENTIONS (use these exactly — they come from PSC's own internal categorization reference, not a general assumption):
+- management_fee: Property Management Fee, Management Fee/Off-Site Management, Off-Site Manager — a P&L almost always has just ONE line for this. IMPORTANT distinction from payroll: a line like "Off-Site Manager" or "Management Fee/Off-Site Management" describes a FEE paid to a property management company, not a wage — even though the word "manager" appears in it, it is management_fee, not payroll. Only categorize as payroll when the line clearly names an on-site individual's wage/salary (e.g. "Resident Manager Salary," "On-Site Manager Wages," "Manager Salaries").
 - repairs_maintenance: Maintenance Service, General Maintenance and Repair, Pest Control, Ground Maintenance, Pool Service and Supplies, HVAC Parts and Materials, Dry Wall Repair, Turnover, Cleaning, Deposit Forfeit (yes — a forfeited security deposit is booked as an offset to repair costs, not as income; this is counter-intuitive but confirmed)
-- payroll: Manager Salaries (and any on-site staff wages)
+- payroll: Manager Salaries (and any on-site staff wages) — see management_fee above for the "Off-Site Manager" distinction
 - general_admin: Accounting/PM System Charges, Bank Charges, Permits and Fees, Office Supplies, Tenant Screening Fees, Leasing Fee — note Bank Charges goes to general_admin, NOT advertising, even though some lenders' generic forms bundle "Advertising/Telephone/Bank Charges" as one line — PSC's own convention keeps them separate
 - electric: Electricity/House Meters
 - water_sewer: Water and Sanitation
@@ -1580,7 +1581,7 @@ If only one P&L period was provided, fill in current_year_data only and leave pr
 PART 7 — DOCUMENT SOURCE RULES FOR ENTITY/DEAL INFO (important — a common mistake)
 sponsor_name and borrowing_entity must come from a document that actually states who the NEW borrower/applicant is — a Financing Quote, Loan Application, Letter of Interest, or Purchase Agreement/Counter Offer naming the buyer. NEVER pull these from a Title Profile — a Title Profile shows the CURRENT recorded owner (the seller, in a purchase transaction, or the existing owner in a refinance), which is a different party from the prospective borrower and would be actively wrong to use here. If no document states the actual borrower/sponsor name, leave these fields empty rather than guessing from the Title Profile's ownership record.
 
-purchase_price and existing_debt may reasonably come from a Title Profile (recorded sale price, recorded liens) if no better source states them, but sponsor_name/borrowing_entity specifically must not.
+purchase_price and existing_debt may reasonably come from a Title Profile (recorded sale price, recorded liens) if no better source states them, but sponsor_name/borrowing_entity specifically must not. If no document states an existing loan/lien amount at all (confirmed common on a refi where the payoff isn't yet documented), leave existing_debt blank rather than guessing at $0 or any other figure.
 
 Determine transaction_type — "purchase" if the documents describe an acquisition (offer memorandum, purchase contract, counter offer), or "refinance" if they describe refinancing existing debt. Leave "" if genuinely unclear.
 
