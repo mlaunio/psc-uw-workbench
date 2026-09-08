@@ -1503,7 +1503,7 @@ The Sizer has exactly these 15 fixed expense categories. Real P&Ls often have 20
 
 CONFIRMED PSC MAPPING CONVENTIONS (use these exactly — they come from PSC's own internal categorization reference, not a general assumption):
 - management_fee: Property Management Fee, Management Fee/Off-Site Management, Off-Site Manager — a P&L almost always has just ONE line for this. IMPORTANT distinction from payroll: a line like "Off-Site Manager" or "Management Fee/Off-Site Management" describes a FEE paid to a property management company, not a wage — even though the word "manager" appears in it, it is management_fee, not payroll. Only categorize as payroll when the line clearly names an on-site individual's wage/salary (e.g. "Resident Manager Salary," "On-Site Manager Wages," "Manager Salaries").
-- repairs_maintenance: Maintenance Service, General Maintenance and Repair, Pest Control, Ground Maintenance, Pool Service and Supplies, HVAC Parts and Materials, Dry Wall Repair, Turnover, Cleaning, Deposit Forfeit (yes — a forfeited security deposit is booked as an offset to repair costs, not as income; this is counter-intuitive but confirmed)
+- repairs_maintenance: Maintenance Service, General Maintenance and Repair, Pest Control, Ground Maintenance, Landscaping, Landscape Maintenance, Gardening, Pool Service and Supplies, HVAC Parts and Materials, Dry Wall Repair, Turnover, Cleaning, Deposit Forfeit (yes — a forfeited security deposit is booked as an offset to repair costs, not as income; this is counter-intuitive but confirmed)
 - payroll: Manager Salaries (and any on-site staff wages) — see management_fee above for the "Off-Site Manager" distinction
 - general_admin: Accounting/PM System Charges, Bank Charges, Permits and Fees, Office Supplies, Tenant Screening Fees, Leasing Fee — note Bank Charges goes to general_admin, NOT advertising, even though some lenders' generic forms bundle "Advertising/Telephone/Bank Charges" as one line — PSC's own convention keeps them separate
 - electric: Electricity/House Meters
@@ -1519,6 +1519,8 @@ EXCLUDED FROM CATEGORIZATION ENTIRELY — these are NOT operating expenses or in
   - "Capitalized" — New Floor Coverings, New Appliances, New Window Coverings, Landscape Improvements (routine capital replacement)
   - "Cap Ex" — Roof Repair, Flood Repair, Water Heater Repair (larger one-off capital repairs)
   Tag each capitalized_lines entry with which of these two labels applies.
+
+DISTINGUISH "Landscaping" from "Landscape Improvements" — these are NOT the same line and must not be confused just because the words look similar: a plain "Landscaping," "Landscape Maintenance," or "Gardening" line is an ONGOING SERVICE (mowing, upkeep, seasonal planting) and belongs in repairs_maintenance, a normal operating expense. "Landscape Improvements" specifically means a one-time capital replacement/installation (e.g. a new irrigation system, hardscaping, a redesigned yard) and belongs in capitalized_lines instead. If a P&L line is just labeled "Landscaping" with no language suggesting a one-time capital project, categorize it as repairs_maintenance — do not push it to misc_1/misc_2 out of caution, and do not treat it as capitalized by default.
 
 A line like "Utilities/Vacant Units" is a generic combined utility cost for vacant units, not cleanly one of Electric/Water/Trash/Fuel — place it in whichever of those is the closest fit but flag it in source_lines as a combined/generic utilities line needing review, the same way you'd flag a combined "Gas and Electric" line.
 
