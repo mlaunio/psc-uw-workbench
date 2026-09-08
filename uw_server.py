@@ -1662,15 +1662,27 @@ def call_claude_sizer_categorize(content_blocks: list) -> dict:
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01",
                  "content-type": "application/json"},
-        json={"model": ANTHROPIC_MODEL, "max_tokens": 3000,
+        json={"model": ANTHROPIC_MODEL,
+              # Was 3000 — too small once the schema grew (line_amounts +
+              # unit_rents + tax source quotes, two full years x 18
+              # categories each). A larger property (e.g. a 16-unit file
+              # with many P&L lines and many rent-roll units) can easily
+              # need more than 3000 tokens for the full itemized JSON,
+              # and the response silently truncates mid-string, which
+              # json.loads() then fails on as "Unterminated string" —
+              # confirmed: 509-515 Cassidy (16 units) failed here while
+              # smaller files categorized fine. Raised well above what a
+              # large, fully-itemized file realistically needs.
+              "max_tokens": 16000,
               "system": SIZER_CATEGORIZE_SYSTEM,
               "messages": [{"role": "user", "content": content_blocks}]},
-        timeout=60,
+        timeout=120,
     )
     if resp.status_code != 200:
         raise RuntimeError(f"Anthropic API error: HTTP {resp.status_code} — {resp.text[:300]}")
+    resp_json = resp.json()
     result_text = ""
-    for block in resp.json().get("content", []):
+    for block in resp_json.get("content", []):
         if block.get("type") == "text":
             result_text += block.get("text", "")
     result_text = result_text.strip()
@@ -1678,7 +1690,21 @@ def call_claude_sizer_categorize(content_blocks: list) -> dict:
         result_text = result_text.split("```")[1]
         if result_text.startswith("json"):
             result_text = result_text[4:]
-    return json.loads(result_text.strip())
+    result_text = result_text.strip()
+    try:
+        return json.loads(result_text)
+    except json.JSONDecodeError as e:
+        # If this happens again despite the raised max_tokens, surface
+        # WHY instead of a bare parse error — stop_reason "max_tokens"
+        # means it truncated again and needs an even bigger budget (or
+        # the file needs splitting); anything else is a genuine
+        # malformed-JSON case worth seeing the tail of the response for.
+        stop_reason = resp_json.get("stop_reason", "unknown")
+        raise RuntimeError(
+            f"Sizer categorize response failed to parse as JSON "
+            f"(stop_reason={stop_reason}): {e}. "
+            f"Response tail: ...{result_text[-300:]}"
+        ) from e
 
 
 @app.route("/sizer-categorize", methods=["POST"])
