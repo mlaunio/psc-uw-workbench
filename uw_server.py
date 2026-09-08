@@ -1537,8 +1537,15 @@ For each bucket, report: unit count, the list of that bucket's individual actual
 
 Reporting unit_rents matters, not just the total — PSC's own Sizer convention shows the underlying addition in the cell itself (e.g. a formula like "=(3000+2800+3070+2735)/H17", not a flat pre-computed $2,901.25), so whoever opens the file next can see and verify exactly which units' rents went into the average.
 
+VACANT UNITS — do not drop them. If the rent roll shows a unit with no tenant, $0 rent, or explicitly marked "Vacant," it is still a real physical unit in the building and MUST still be counted in that bucket's count (this count feeds the Sizer's Total Units field — silently dropping a vacant unit from the count understates how many units the property actually has). For that vacant unit's contribution to unit_rents:
+- If the rent roll states a Market Rent / Asking Rent for that unit (many rent rolls include this column even for vacant units, precisely so a vacancy doesn't zero out the property's income potential), use that market rent value instead of 0 — this matches the Sizer's own "Baseline — 100% of Gross Potential" logic, which assumes full occupancy at market rents, not at $0.
+- Only if no market/asking rent is stated anywhere for that unit, use 0 as a last resort.
+Either way, include the number in its normal position among the other unit_rents — do not simply omit it. This keeps the figure visible right inside the formula (e.g. "=(1165+1479+1375+1055+975+1675+2100+2100)/8"), the same itemized-transparency approach used everywhere else, so a human reviewing the file can immediately see which units were vacant and what value was used for them, and override it if needed — instead of the vacancy being invisible because the unit was quietly left out of both the count and the sum. Also add each vacant unit to the "vacant_units" list (unit number, unit type, a short note — including which value was used, e.g. "Vacant — used market rent $2,100" or "Vacant — no market rent stated, used $0") so a human can see the full list of vacancies at a glance without having to comb through unit_rents for them.
+
 PART 3 — COMPED / STAFF UNIT DETECTION (important — do not skip this)
 Onsite managers or maintenance staff are sometimes housed in a unit at a token or reduced rent as part of their compensation. This unit's actual rent is NOT representative market income and, if silently averaged in with the rest of its unit type, understates the property's income potential.
+
+This is a DIFFERENT situation from a vacant unit (see Part 2) — do not run this outlier check against a unit that is vacant, has $0 rent because no tenant is in place, or is explicitly marked "Vacant." A vacancy is never a comped/staff unit and must never be added to flagged_units; it's handled entirely by the vacant-unit rule in Part 2 (counted, included as 0 in unit_rents). This section is only about a TENANTED unit whose rent looks anomalously low compared to its peers.
 
 For every unit type bucket with more than one unit, compare each individual unit's rent against the others of the same type. If any single unit's rent is dramatically lower than the rest of its type (roughly less than half of the bucket's median, or an outlier obviously inconsistent with the others — e.g. $700 in a bucket where every other unit rents for $1,700+), do NOT include that unit's rent at face value in the bucket's avg_rent calculation. Instead:
 - Compute avg_rent from the remaining (non-outlier) units in that bucket only, and separately report what the excluded unit's actual rent was.
@@ -1598,6 +1605,9 @@ OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
   ],
   "flagged_units": [
     {"unit": "509 D", "unit_type": "2bdrm", "stated_rent": 700, "bucket_avg_excluding": 2088.75, "note": "Possible comped/staff unit — rent far below others of this type. Verify whether market rent should be substituted."}
+  ],
+  "vacant_units": [
+    {"unit": "12B", "unit_type": "1bdrm", "note": "Vacant per rent roll — counted in unit count; used market rent $1,850 (no market rent stated would instead say 'used $0')."}
   ],
   "prior_year_data": {
     "income": {
