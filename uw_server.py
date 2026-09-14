@@ -288,6 +288,8 @@ PSC's folder structure for a confirmed client:
   <Borrower>/+ Financials/Business - [Entity Name]/<file> — Owner-User business docs: balance sheet, business P&L, paystubs, W-2s, business license, business plan, resume, when the loan is an owner-user commercial deal for a specific operating business
   <Borrower>/+ Financials/<file>                     — other borrower-level docs (paystub, W-2, 1099, credit report, driver license, passport, personal financial statement, schedule of real estate, resume) that don't fit Bank Statements, Tax Returns, or a Business folder
   <Borrower>/+ Entity Docs/<file>                    — entity/trust/LLC formation and governance docs (EIN letter, operating agreement, articles of organization, trust certification)
+
+CONFIRMED BUG — K-1 vs. Entity Docs: a K-1 is a TAX document and always belongs in + Financials/Tax Returns, even when it names an LLC (e.g. "Daimler 1, LLC," "Main St LLC") — the presence of an entity name in a K-1's title/filename does NOT make it an entity document. Do not route a K-1 to + Entity Docs just because an LLC is mentioned. + Entity Docs is ONLY for actual formation/governance paperwork — EIN letter, operating agreement, articles of organization, trust certification — documents that establish or govern the entity itself, not documents that merely reference the entity's name (like a K-1, a 1065, or a bank statement titled with the LLC's name).
   <Borrower>/<Property Address>/Due Diligence/<file>       — appraisal, ALTA survey, insurance policy, loss runs, NHD report, building records/permits, property inspections
   <Borrower>/<Property Address>/Escrow, Title, Insurance/<file> — escrow docs, title commitments, HOI/insurance policies for that property's transaction
   <Borrower>/<Property Address>/Lender Forms/<file>        — financing quotes, loan approval, lender-specific paperwork for that property
@@ -432,10 +434,20 @@ def classify_document(doc_type, file_name, ai_property_address, ai_category,
     ]
     other_borrower_kw = [
         "paystub", "pay stub", "payroll", "w-2", "w2 ", "voe", "wvoe",
-        "p&l - ", "profit and loss", "1095", "credit report", "driver license",
+        "1095", "credit report", "driver license",
         "drivers license", "passport", "personal financial statement",
         "schedule of real estate", "resume", "background",
     ]
+    # NOTE: "p&l - " / "profit and loss" were removed from the list above —
+    # confirmed real bug: this forced EVERY P&L to +Financials regardless of
+    # ai_property_address, even overriding a property address the user had
+    # already selected/entered for the upload batch. Most P&Ls are tied to a
+    # specific property (same as a rent roll, sizer, or T-12) — a P&L should
+    # fall through to the normal property_address logic below like any other
+    # property-level document type, only landing at borrower-level when the
+    # AI genuinely couldn't tie it to a property (e.g. a personal P&L for an
+    # owner-user operating business, which the Business-bucket logic above
+    # already handles separately).
 
     if any(k in blob for k in entity_kw):
         return "", "", "", "Entity Docs", "", ""
