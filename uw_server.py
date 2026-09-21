@@ -334,6 +334,7 @@ file_name — a clean filename ending in .pdf, following PSC's exact naming conv
     ASSETS - [Month Year] - $[Balance] - [Bank] -[Last4] - [Personal or Entity Name].pdf
     Example: ASSETS - May 2025 - $100,000 - Chase Bank -1234 - Personal.pdf
     Example: ASSETS - May 2025 - $50,000 - Chase Bank -5678 - Main St LLC.pdf
+    CONFIRMED BUG — do not repeat this: file_name was coming back identical to the ORIGINAL uploaded filename for every bank statement tested (e.g. "WF Savings August Statement.pdf" saved right back out as "WF Savings August Statement.pdf," and "June 5128.pdf" saved as "June 5128.pdf") — the naming convention above was never actually applied. Never take that shortcut. The bank name, account holder, last 4 digits of the account number, statement month/year, and ending balance are normally all printed together on the statement's summary/first page — actively look there and build the filename from them. Only leave file_name as an empty string (which falls back to the original filename) in the genuine case where you truly cannot find an ending balance anywhere in the document after actually looking — that should be rare, never the default response to a bank statement.
 
   Tax Returns (financials_bucket = "Tax Returns"):
     [Year] [Form] - [Name].pdf
