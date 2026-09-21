@@ -544,8 +544,8 @@ def _normalize_address(s):
 
 # ── Filename fallback ────────────────────────────────────────
 def parse_filename_fallback(filename):
-    return {"doc_type": "unknown", "file_name": os.path.basename(filename), "property_address": "",
-            "category": "", "form_status": "", "financials_bucket": "", "business_entity": ""}
+    return {"doc_type": "⚠ AI labeling failed — kept original filename", "file_name": os.path.basename(filename),
+            "property_address": "", "category": "", "form_status": "", "financials_bucket": "", "business_entity": ""}
 
 # ── Claude label call ────────────────────────────────────────
 def _call_claude_label_content(content_blocks):
@@ -553,7 +553,12 @@ def _call_claude_label_content(content_blocks):
         raise RuntimeError("ANTHROPIC_API_KEY not set in config.txt")
     payload = {
         "model": ANTHROPIC_MODEL,
-        "max_tokens": 400,
+        # Was 400 — same class of bug already confirmed on the Sizer
+        # categorize call: too tight a budget silently truncates the JSON
+        # response, which then fails to parse and falls into the exception
+        # handler below. Raised for headroom; this call's JSON is small
+        # (8 short fields) so 1200 is generous, not wasteful.
+        "max_tokens": 1200,
         "system": LABEL_SYSTEM,
         "messages": [{"role": "user", "content": content_blocks}],
     }
@@ -565,8 +570,21 @@ def _call_claude_label_content(content_blocks):
         json=payload, timeout=120,
     )
     r.raise_for_status()
-    text = "".join(b.get("text","") for b in r.json().get("content",[]) if b.get("type")=="text")
-    return json.loads(text.replace("```json","").replace("```","").strip())
+    resp_json = r.json()
+    text = "".join(b.get("text","") for b in resp_json.get("content",[]) if b.get("type")=="text")
+    try:
+        return json.loads(text.replace("```json","").replace("```","").strip())
+    except json.JSONDecodeError as e:
+        # Surface WHY, not just a bare parse failure — this is exactly the
+        # kind of silent failure that was masking real bugs: routing still
+        # "looked" right because classify_document() independently
+        # re-derives the bucket from keywords in the fallback filename, so
+        # nothing in the UI showed anything had gone wrong.
+        stop_reason = resp_json.get("stop_reason", "unknown")
+        raise RuntimeError(
+            f"label JSON failed to parse (stop_reason={stop_reason}): {e}. "
+            f"Response tail: ...{text[-200:]}"
+        ) from e
 
 def call_claude_label(b64_small, original_filename, known_property_address=""):
     """PDFs — Claude reads the actual page images."""
@@ -1082,6 +1100,7 @@ def label_and_save():
 
         file_bytes = base64.b64decode(b64)
 
+        label_error = None
         try:
             if ext == ".pdf":
                 small = normalize_pdf_for_analysis(file_bytes, max_pages=3)
@@ -1095,7 +1114,16 @@ def label_and_save():
                 # file still saves, just routed/named from the filename alone.
                 raise RuntimeError(f"no text extraction available for {ext}")
         except Exception as e:
-            print(f"  ~ Claude label failed ({e}); using filename fallback")
+            # CONFIRMED real issue: this fallback was silently swallowing
+            # AI failures — the file still routes "correctly" because
+            # classify_document() independently re-derives the bucket from
+            # keywords in the ORIGINAL filename (e.g. "checking"/"savings"),
+            # so routing looks fine while the file never actually gets
+            # PSC's naming convention applied. From the UI this was
+            # indistinguishable from a successful AI decision to keep the
+            # name unchanged. Surface it instead of hiding it.
+            label_error = str(e)
+            print(f"  ~ Claude label failed ({label_error}); using filename fallback")
             label = parse_filename_fallback(filename)
 
         # Keep the file's own extension no matter what Claude names it —
@@ -1206,6 +1234,8 @@ def label_and_save():
             "subfolder":        routed_label,
             "dropbox_path":     final_path,
             "doc_type":         label.get("doc_type", ""),
+            "ai_label_failed":  bool(label_error),
+            "label_error":      label_error,
         })
 
     except requests.HTTPError as e:
