@@ -569,7 +569,13 @@ def _call_claude_label_content(content_blocks):
                  "content-type": "application/json"},
         json=payload, timeout=120,
     )
-    r.raise_for_status()
+    if r.status_code != 200:
+        # Surface Anthropic's actual error body, not just "400 Client Error:
+        # Bad Request" — that generic requests message hides the real
+        # validation reason (bad model name, malformed content block,
+        # unsupported param, etc.), which is exactly what's needed to
+        # diagnose a fresh failure after an API-key swap.
+        raise RuntimeError(f"Anthropic API error: HTTP {r.status_code} — {r.text[:500]}")
     resp_json = r.json()
     text = "".join(b.get("text","") for b in resp_json.get("content",[]) if b.get("type")=="text")
     try:
