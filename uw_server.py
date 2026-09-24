@@ -1588,9 +1588,11 @@ MULTI-PROPERTY / MULTI-PARCEL P&Ls — avoid double-counting (confirmed real bug
 Every dollar figure that ends up in a category's line_amounts should trace back to exactly one line on the source document(s) — if you can't point to which single line a number came from, don't include it.
 
 PART 2 — RENT ROLL EXTRACTION
-Real rent rolls list one row per unit (unit number, tenant, unit type, rent) rather than pre-aggregated totals — you must aggregate them yourself by unit type. Unit type labels vary by source ("2 Bd 1 Ba", "2BR/1BA", "2 bed", etc.) — normalize every unit into exactly one of these four buckets based on bedroom count: "studio", "1bdrm", "2bdrm", "3bdrm". If a unit type genuinely doesn't fit (e.g. 4-bedroom, or a labeled unit type you can't confidently map), use the original label as-is rather than forcing it into the wrong bucket.
+Real rent rolls list one row per unit (unit number, tenant, unit type, rent) rather than pre-aggregated totals — you must aggregate them yourself by unit type. Unit type labels vary by source ("2 Bd 1 Ba", "2BR/1BA", "2 bed", etc.) — normalize every unit's BEDROOM count into exactly one of these four buckets: "studio", "1bdrm", "2bdrm", "3bdrm". If a unit type genuinely doesn't fit (e.g. 4-bedroom, or a labeled unit type you can't confidently map), use the original label as-is rather than forcing it into the wrong bucket.
 
-For each bucket, report: unit count, the list of that bucket's individual actual current rents (unit_rents — one number per unit; exclude any unit you've identified as a comped/staff outlier per Part 3 below — that unit's rent goes in flagged_units instead, not in unit_rents), total current monthly rent (total_rent — the sum of unit_rents) and average current monthly rent (avg_rent — total_rent ÷ count, for convenience/sanity-checking), and average unit square footage ONLY if the rent roll actually states square footage per unit. Many rent rolls do NOT include square footage — if none is present anywhere in the document, use 0 for avg_sf rather than estimating or fabricating a number. Total building square footage typically comes from an appraisal or county assessor record, not the rent roll — do not guess it.
+CONFIRMED BUG — do not repeat this: bathroom count was being silently ignored entirely, so every bucket displayed as "X/1" (assumed 1 bath) regardless of what the rent roll actually stated, meaning a 2-bed/2-bath unit and a 2-bed/1-bath unit looked identical in the output. Bedroom count and bathroom count are BOTH real attributes you must capture — report each bucket's bath count in the "baths" field (e.g. 1, 1.5, 2) using whatever the source document states. Critically, bedroom count ALONE does not define a bucket: if a property has both 2-bed/1-bath AND 2-bed/2-bath units, these are DIFFERENT buckets — keep them separate (two entries with unit_type "2bdrm" but different "baths" values) rather than merging them into one bucket just because the bedroom count matches. Only merge units into the same bucket when both bedroom count AND bathroom count match.
+
+For each bucket, report: unit count, bathroom count (baths), the list of that bucket's individual actual current rents (unit_rents — one number per unit; exclude any unit you've identified as a comped/staff outlier per Part 3 below — that unit's rent goes in flagged_units instead, not in unit_rents), total current monthly rent (total_rent — the sum of unit_rents) and average current monthly rent (avg_rent — total_rent ÷ count, for convenience/sanity-checking), and average unit square footage ONLY if the rent roll actually states square footage per unit. Many rent rolls do NOT include square footage — if none is present anywhere in the document, use 0 for avg_sf rather than estimating or fabricating a number. Total building square footage typically comes from an appraisal or county assessor record, not the rent roll — do not guess it.
 
 ACTUAL RENT vs. MARKET RENT — confirmed real bug, be careful here: rent rolls very often print BOTH columns side by side (e.g. "Market Rent" and "Rent," or "Market Rent" and "Actual Rent," or "Market Rent" and "Current Rent"). For every OCCUPIED unit, you must use the actual/current rent the tenant is actually paying — this is normally the column that is just labeled "Rent," "Actual Rent," or "Current Rent" WITHOUT the word "Market" or "Asking" in front of it. Never default to whichever rent-looking column appears first, is wider, or is otherwise more visually prominent — actively check the column header for the word "Market" or "Asking" and exclude that column for any unit that has a tenant in place. Market/Asking rent is ONLY the right number to use as a substitute for a specific unit when that unit's actual/current rent is blank or $0 — which normally means the unit is vacant (see VACANT UNITS below) — never as a general default across the rent roll.
 
@@ -1674,7 +1676,7 @@ OUTPUT — return ONLY this JSON structure, no prose, no markdown fences:
   "tax_mill_rate": "", "tax_special_assessments": "", "tax_assessed_value": "",
   "tax_mill_rate_source": "", "tax_special_assessments_source": "", "tax_assessed_value_source": "",
   "rent_roll": [
-    {"unit_type": "1bdrm", "count": 0, "avg_sf": 0, "unit_rents": [], "total_rent": 0, "avg_rent": 0}
+    {"unit_type": "1bdrm", "baths": 1, "count": 0, "avg_sf": 0, "unit_rents": [], "total_rent": 0, "avg_rent": 0}
   ],
   "flagged_units": [
     {"unit": "509 D", "unit_type": "2bdrm", "stated_rent": 700, "bucket_avg_excluding": 2088.75, "note": "Possible comped/staff unit — rent far below others of this type. Verify whether market rent should be substituted."}
@@ -1854,9 +1856,15 @@ def _annualized_value(amount, months_covered):
     the file next and wants to adjust it."""
     if not amount:
         return None
-    months = int(months_covered or 12)
+    # CONFIRMED BUG: was int(months_covered or 12), which truncates a
+    # legitimate partial-month value like 8.5 down to 8 — the AI had
+    # correctly determined 8.5 months (statement as of 9/15), but the
+    # formula divided by 8 anyway because int() drops the fraction rather
+    # than rounding or preserving it. Keep months as a float so a partial
+    # month is never silently dropped.
+    months = float(months_covered) if months_covered else 12.0
     if months and months != 12:
-        return f"={amount}/{months}*12"
+        return f"={amount}/{_fmt_num(months)}*12"
     return amount
 
 
@@ -1872,12 +1880,14 @@ def _itemized_value(line_amounts, total_amount, months_covered):
     _annualized_value (flat number or a bare /months*12 formula) if no
     line_amounts were reported — e.g. an older categorization response
     predating this field, or a category legitimately from one line."""
-    months = int(months_covered or 12)
+    # Same fix as _annualized_value above — do not truncate a fractional
+    # months_covered value (e.g. 8.5) down to an integer.
+    months = float(months_covered) if months_covered else 12.0
     amounts = [a for a in (line_amounts or []) if a not in (None, "")]
     if amounts:
         terms = "+".join(_fmt_num(a) for a in amounts)
         if months and months != 12:
-            return f"=(({terms})/{months})*12"
+            return f"=(({terms})/{_fmt_num(months)})*12"
         return f"={terms}"
     return _annualized_value(total_amount, months_covered)
 
@@ -2021,7 +2031,11 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
             continue
         ws[f"D{row}"] = _itemized_value(entry.get("line_amounts"), amt, current_months)
         if row in (30, 31, 32, 33):
-            annualized_numeric = (amt / int(current_months or 12) * 12) if (current_months and current_months != 12) else amt
+            # Same fix as _annualized_value/_itemized_value — was
+            # int(current_months or 12), which truncated a partial month
+            # like 8.5 down to 8.
+            months_f = float(current_months) if current_months else 12.0
+            annualized_numeric = (amt / months_f * 12) if (months_f and months_f != 12) else amt
             ws[f"G{row}"] = round(annualized_numeric / 100) * 100
 
     # Tax rate (G27) and fixed charges added into the Prop Tax formula (G28).
@@ -2049,7 +2063,13 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
     # J26*12, and J26 = SUM(J17*H17 + ... + J25*H25) — this sums THESE
     # rows. Multi Roll is filled too, as a secondary human-readable
     # reference, but it is NOT what drives the calculation.
-    bed_bath_labels = {"studio": "0/1", "1bdrm": "1/1", "2bdrm": "2/1", "3bdrm": "3/1"}
+    # CONFIRMED BUG: bed_bath_labels hardcoded every bucket to "/1" bath
+    # regardless of the unit's actual bathroom count — a 2bdrm/2bath unit
+    # and a 2bdrm/1bath unit both displayed as "2/1", silently losing the
+    # bath distinction entirely. Build the label from the AI-reported
+    # "baths" field instead, falling back to the old assumed-1-bath
+    # behavior only when baths wasn't reported (older response format).
+    bed_count_labels = {"studio": "0", "1bdrm": "1", "2bdrm": "2", "3bdrm": "3"}
     income_row_idx = 0  # rows 17-25 = 9 available slots
     for unit in rent_roll:
         if income_row_idx > 8:
@@ -2057,7 +2077,9 @@ def fill_sizer_template(template_bytes: bytes, data: dict) -> bytes:
         row = 17 + income_row_idx
         income_row_idx += 1
         utype_norm = (unit.get("unit_type") or "").strip().lower().replace(" ", "")
-        label = bed_bath_labels.get(utype_norm, unit.get("unit_type", ""))
+        beds = bed_count_labels.get(utype_norm, unit.get("unit_type", ""))
+        baths = unit.get("baths")
+        label = f"{beds}/{_fmt_num(baths)}" if baths not in (None, "") else f"{beds}/1"
         if unit.get("count"):
             ws[f"H{row}"] = unit["count"]
         ws[f"I{row}"] = label
