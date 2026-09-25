@@ -787,11 +787,11 @@
         </div>
         <div>
           <label class="field-label">Prior Year Months Covered <span style="font-weight:400;color:var(--ink-muted);">(Column C — almost always 12)</span></label>
-          <input type="number" id="sz-priormonths" value="12" min="1" max="12" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;">
+          <input type="number" id="sz-priormonths" value="12" min="1" max="12" step="any" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;">
         </div>
         <div>
           <label class="field-label">Current Year Months Covered <span style="font-weight:400;color:var(--ink-muted);">(Column D — YTD if partial)</span></label>
-          <input type="number" id="sz-currentmonths" value="12" min="1" max="12" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;">
+          <input type="number" id="sz-currentmonths" value="12" min="1" max="12" step="any" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;box-sizing:border-box;">
         </div>
       </div>
 
@@ -1819,8 +1819,13 @@ saveBtn.addEventListener('click', async () => {
       loan_amount_requested: document.getElementById('sz-loanamt').value,
       purchase_price: document.getElementById('sz-price').value,
       existing_debt: document.getElementById('sz-existingdebt').value,
-      prior_year_months_covered: parseInt(document.getElementById('sz-priormonths').value) || 12,
-      current_year_months_covered: parseInt(document.getElementById('sz-currentmonths').value) || 12,
+      // CONFIRMED BUG: was parseInt(), which truncates a legitimate partial
+      // month value like 8.5 down to 8 (parseInt("8.5") === 8 in JS) before
+      // it's even sent to the server — this was the real cause of the
+      // annualization formula dividing by 8 instead of 8.5, not a backend
+      // math bug. Use parseFloat() so a fractional month survives.
+      prior_year_months_covered: parseFloat(document.getElementById('sz-priormonths').value) || 12,
+      current_year_months_covered: parseFloat(document.getElementById('sz-currentmonths').value) || 12,
       mf_sqft: document.getElementById('sz-mfsqft').value,
       transaction_type: document.getElementById('sz-txntype').value,
     };
