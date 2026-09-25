@@ -286,7 +286,9 @@ PSC's folder structure for a confirmed client:
   <Borrower>/+ Financials/Bank Statements/<file>     — bank/brokerage/asset statements
   <Borrower>/+ Financials/Tax Returns/<file>         — 1040s, 1065s, 1120s, K-1s, tax transcripts
   <Borrower>/+ Financials/Business - [Entity Name]/<file> — Owner-User business docs: balance sheet, business P&L, paystubs, W-2s, business license, business plan, resume, when the loan is an owner-user commercial deal for a specific operating business
-  <Borrower>/+ Financials/<file>                     — other borrower-level docs (paystub, W-2, 1099, credit report, driver license, passport, personal financial statement, schedule of real estate, resume) that don't fit Bank Statements, Tax Returns, or a Business folder
+  <Borrower>/+ Financials/<file>                     — other borrower-level docs (paystub, W-2, 1099, credit report, driver license, passport, personal financial statement, schedule of real estate, resume, MORTGAGE STATEMENTS) that don't fit Bank Statements, Tax Returns, or a Business folder
+
+MORTGAGE STATEMENTS — per PSC's instruction: a mortgage statement always goes in the borrower-level + Financials folder (property_address = "", category = "", financials_bucket = ""), even though the statement shows a property address. Do NOT create or route it into a property folder — PSC rarely receives these, and a property folder should not be created just for one. The property's address goes in the FILE NAME instead (see naming convention below).
   <Borrower>/+ Entity Docs/<file>                    — entity/trust/LLC formation and governance docs (EIN letter, operating agreement, articles of organization, trust certification)
 
 CONFIRMED BUG — K-1 vs. Entity Docs: a K-1 is a TAX document and always belongs in + Financials/Tax Returns, even when it names an LLC (e.g. "Daimler 1, LLC," "Main St LLC") — the presence of an entity name in a K-1's title/filename does NOT make it an entity document. Do not route a K-1 to + Entity Docs just because an LLC is mentioned. + Entity Docs is ONLY for actual formation/governance paperwork — EIN letter, operating agreement, articles of organization, trust certification — documents that establish or govern the entity itself, not documents that merely reference the entity's name (like a K-1, a 1065, or a bank statement titled with the LLC's name).
@@ -294,7 +296,7 @@ CONFIRMED BUG — K-1 vs. Entity Docs: a K-1 is a TAX document and always belong
   <Borrower>/<Property Address>/Escrow, Title, Insurance/<file> — escrow docs, title commitments, HOI/insurance policies for that property's transaction
   <Borrower>/<Property Address>/Lender Forms/<file>        — financing quotes, loan approval, lender-specific paperwork for that property
   <Borrower>/<Property Address>/Lines of Credit/<file>     — HELOC/LOC statements, LOC estimated closing statements, letters of interest tied to a line of credit on that property
-  <Borrower>/<Property Address>/Property Info/<file>       — rent rolls, P&L/income-expense, cash flow statements, tax bills, cap ex, title profiles, sizer/underwriting worksheets, leases, offering memoranda (OM), mortgage statements, and construction docs (contractor agreement, contractor's license, plans, construction budget) for that property
+  <Borrower>/<Property Address>/Property Info/<file>       — rent rolls, P&L/income-expense, cash flow statements, tax bills, cap ex, title profiles, sizer/underwriting worksheets, leases, offering memoranda (OM), and construction docs (contractor agreement, contractor's license, plans, construction budget) for that property
 
 ALLOWED categories (choose exactly one, only when the document is tied to a specific property): {", ".join(PROPERTY_SUBFOLDERS)}
 
@@ -305,14 +307,14 @@ FIELD RULES:
 
 doc_type — a short human label, e.g. "Mortgage Statement", "1040 Tax Return", "Financing Quote", "Title Profile", "Homeowners Insurance", "Driver License", "Bank Statement", "Rent Roll", "Sizer", "Lease", "OM" (Offering Memorandum), "Cash Flow".
 
-property_address — the street address (street only, no city/state/zip) of the SUBJECT property this document is about, if it's clearly about one specific property PSC is financing or tracking. Try hard to find this before giving up — a document type like a P&L, rent roll, sizer, appraisal, financing quote, title profile, OM, or lease is essentially always about a specific property, so look for: a street address anywhere in the document, a property/project name in a header or title (e.g. "Riverside Apartments", "930 B St Portfolio"), a unit/suite reference, or an address embedded in a rent roll or lease line item. If you find a project/property NAME but no street address, return that name instead of an empty string — a named identifier is far better than losing the document into generic borrower-level storage. Only return an EMPTY STRING "" when the document is genuinely borrower-level with no property tie at all (paystub, W-2, 1099, 1040/tax return, K-1, credit report, driver license, passport, personal financial statement, schedule of real estate, resume/background, entity/trust/LLC formation docs, bank/brokerage statements not securing a specific property).
+property_address — the street address (street only, no city/state/zip) of the SUBJECT property this document is about, if it's clearly about one specific property PSC is financing or tracking. Try hard to find this before giving up — a document type like a P&L, rent roll, sizer, appraisal, financing quote, title profile, OM, or lease is essentially always about a specific property, so look for: a street address anywhere in the document, a property/project name in a header or title (e.g. "Riverside Apartments", "930 B St Portfolio"), a unit/suite reference, or an address embedded in a rent roll or lease line item. If you find a project/property NAME but no street address, return that name instead of an empty string — a named identifier is far better than losing the document into generic borrower-level storage. Only return an EMPTY STRING "" when the document is genuinely borrower-level with no property tie at all (paystub, W-2, 1099, 1040/tax return, K-1, credit report, driver license, passport, personal financial statement, schedule of real estate, resume/background, entity/trust/LLC formation docs, bank/brokerage statements not securing a specific property, mortgage statements — these go to + Financials with the address in the file name instead).
 
 category — one of the ALLOWED categories above, chosen ONLY when property_address is non-empty. Use "" otherwise.
   Due Diligence             — appraisal, ALTA survey, insurance policy (the actual issued policy, not HOI requests), loss runs, NHD (Natural Hazard Disclosure) report, building records/permits, property/deck/roof inspections
   Escrow, Title, Insurance  — title commitments/policies, escrow instructions, HOI/insurance policies for that property's transaction, purchase agreement/sales contract, counter offer. Closing Disclosure, Closing/Final Settlement Statement, Final Buyer Statement, and Final Seller Statement specifically belong in this category's "Loan Docs" subfolder — set escrow_subfolder to "Loan Docs" for these five document types, or "" for everything else in this category (title docs, escrow instructions, HOI, purchase agreement, counter offer stay directly in Escrow, Title, Insurance with no subfolder).
   Lender Forms              — financing quotes, term sheets, loan approval/lender-specific paperwork for that property
   Lines of Credit           — HELOC or LOC statements, LOC estimated closing statements, letters of interest specifically tied to a line of credit (not the primary acquisition/refi loan) on that property
-  Property Info             — rent rolls, P&L/income-expense statements, cash flow statements/proformas, leases, offering memoranda (OM), tax bills, cap ex, title profiles, sizer/underwriting worksheets, reposition plans, mortgage statements on the subject or an REO property, and construction documents (contractor agreement, contractor's license, plans, construction budget) — the general bucket for property records
+  Property Info             — rent rolls, P&L/income-expense statements, cash flow statements/proformas, leases, offering memoranda (OM), tax bills, cap ex, title profiles, sizer/underwriting worksheets, reposition plans, and construction documents (contractor agreement, contractor's license, plans, construction budget) — the general bucket for property records
 
   Due Diligence vs. Property Info — Appraisal, ALTA, inspections, loss runs, and NHD reports go to Due Diligence (formal third-party reports ordered during underwriting). General property records the borrower/broker already has on hand (rent roll, P&L, OM, tax bill, title profile) go to Property Info instead.
 
@@ -366,9 +368,10 @@ file_name — a clean filename ending in .pdf, following PSC's exact naming conv
     Plans - [Street Address].pdf
     Construction Budget - [Street Address].pdf
 
-  Property Info — Mortgage Statements (category = "Property Info"):
-    Mortgage Statement - [Lender] -[Last4] - [Month Year].pdf
-    Example: Mortgage Statement - Chase -1234 - August 2026.pdf
+  + Financials — Mortgage Statements (property_address = "", saved in borrower-level + Financials, NOT a property folder):
+    Mortgage Statement - [Street Address] - [Month Year].pdf
+    Example: Mortgage Statement - 2893 McGraw St - May 2026.pdf
+    Use the street address of the property the mortgage is on (street only, no city/state/zip) and the statement date's month/year.
 
   Property Info:
     Rent Roll - [Month Year].pdf
@@ -441,6 +444,11 @@ def classify_document(doc_type, file_name, ai_property_address, ai_category,
         "1095", "credit report", "driver license",
         "drivers license", "passport", "personal financial statement",
         "schedule of real estate", "resume", "background",
+        # Per PSC: mortgage statements always go to borrower-level
+        # + Financials (address goes in the file name), never into a
+        # property folder — this was creating a new property folder just
+        # for one mortgage statement.
+        "mortgage statement",
     ]
     # NOTE: "p&l - " / "profit and loss" were removed from the list above —
     # confirmed real bug: this forced EVERY P&L to +Financials regardless of
@@ -1170,7 +1178,7 @@ def label_and_save():
                 "contractor agreement", "construction budget",
                 "contractor's license", "contractors license",
                 "heloc", "line of credit", "loc statement",
-                "loc estimated closing", "mortgage statement",
+                "loc estimated closing",
                 "lease -", "reposition plan", "building record",
                 "building permit", "deck inspection", "roof inspection",
                 "property inspection",
