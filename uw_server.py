@@ -331,9 +331,12 @@ business_entity — ONLY set when financials_bucket is "Business": the operating
 file_name — a clean filename ending in .pdf, following PSC's exact naming convention by document type. Street addresses are street only — never city/state/zip.
 
   Bank Statements (financials_bucket = "Bank Statements"):
-    ASSETS - [Month Year] - $[Balance] - [Bank] -[Last4] - [Personal or Entity Name].pdf
-    Example: ASSETS - May 2025 - $100,000 - Chase Bank -1234 - Personal.pdf
+    ASSETS - [Period] - $[Balance] - [Bank] -[Last4] - [Account Holder Name or Entity Name].pdf
+    Example: ASSETS - May 2025 - $100,000 - Chase Bank -1234 - Matthew R Upchurch.pdf
     Example: ASSETS - May 2025 - $50,000 - Chase Bank -5678 - Main St LLC.pdf
+    Example: ASSETS - Q1 2026 - $152,270 - Schwab -0601 - Stasia Smith.pdf
+    ACCOUNT HOLDER (per PSC's instruction): for an individual/personal account, use the account holder's actual name exactly as printed on the statement (written in normal title case, e.g. "Matthew R Upchurch", not all caps) — do NOT use the word "Personal." For a joint account, include both holders joined with "&" (e.g. "John & Jane Doe"). For a business account, use the business/entity name as printed (unchanged from before).
+    PERIOD: for a normal monthly statement, use [Month Year] (e.g. "June 2026"). For a QUARTERLY statement (one statement covering a 3-month calendar quarter — common for retirement/brokerage accounts), use the quarter instead: Jan–Mar = Q1, Apr–Jun = Q2, Jul–Sep = Q3, Oct–Dec = Q4 (e.g. a Jan–Mar 2026 statement → "Q1 2026"). If a multi-month statement period does not line up with a calendar quarter, use the month range instead (e.g. "Feb-Apr 2026").
     CONFIRMED BUG — do not repeat this: file_name was coming back identical to the ORIGINAL uploaded filename for every bank statement tested (e.g. "WF Savings August Statement.pdf" saved right back out as "WF Savings August Statement.pdf," and "June 5128.pdf" saved as "June 5128.pdf") — the naming convention above was never actually applied. Never take that shortcut. The bank name, account holder, last 4 digits of the account number, statement month/year, and ending balance are normally all printed together on the statement's summary/first page — actively look there and build the filename from them. Only leave file_name as an empty string (which falls back to the original filename) in the genuine case where you truly cannot find an ending balance anywhere in the document after actually looking — that should be rare, never the default response to a bank statement.
 
   Tax Returns (financials_bucket = "Tax Returns"):
