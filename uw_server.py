@@ -3245,6 +3245,277 @@ MCP_HANDLERS = {
     "run_pre_uw": mcp_run_pre_uw,
 }
 
+# ── Connector: Sizer Calculator + Stacked Files ───────────────
+SIZER_FILE_KW = {
+    "P&L / operating statement": ["p&l", "p & l", "p and l", "pnl", "p+l", "profit", "ytd", "t-12", "t12",
+                                  "operating statement", "income statement", "income and expense", "income & expense"],
+    "Rent roll": ["rent roll", "rentroll"],
+    "Tax bill": ["tax bill", "property tax", "secured tax"],
+    "Title profile": ["title profile", "property profile"],
+    "Deal terms (quote/application/LOI/contract)": ["financing quote", "loan application", "loi", "letter of intent",
+                                                     "purchase agreement", "sales contract", "term sheet"],
+}
+_SIZER_DRAFTS = {}          # draft_id -> {...}; in memory, cleared if Render restarts
+_SIZER_DRAFT_TTL = 6 * 3600
+STACKED_INBOX_PATH = f"{PSC_CLAUDE_AI_ROOT}/STACKED FILES INBOX"
+STACKED_FILED_PATH = f"{STACKED_INBOX_PATH}/_Filed"
+
+def _mcp_internal_headers():
+    return {"X-Session-Token": _make_hmac(SITE_PASSWORD.strip())} if SITE_PASSWORD.strip() else {}
+
+def _mcp_resolve_property(token, borrower_root, prop):
+    name = _mcp_seg(prop, "property")
+    names = [n for n in dbx_list_folder_names(token, borrower_root) if not n.startswith("+")]
+    for n in names:
+        if n.lower() == name.lower() or _normalize_address(n) == _normalize_address(name):
+            return n
+    raise ValueError(f"No property folder '{prop}'. Property folders: {', '.join(names) or '(none)'}")
+
+def _mcp_sizer_kind(name):
+    n = name.lower()
+    for kind, kws in SIZER_FILE_KW.items():
+        if any(k in n for k in kws):
+            return kind
+    return ""
+
+def _mcp_money(v):
+    try:
+        return f"${float(str(v).replace(',', '').replace('$', '')):,.2f}"
+    except Exception:
+        return str(v) if v not in (None, "") else "—"
+
+def _mcp_sizer_summary(draft_id, d, files_used, b, prop):
+    L = [f"SIZER DRAFT {draft_id} — {b} / {prop}",
+         "Review this with the user. Nothing has been saved yet. Call generate_sizer with this draft_id, "
+         "passing any corrections the user gives.", "",
+         "Documents read: " + "; ".join(files_used), "", "DEAL INFO"]
+    for k, label in [("property_address", "Property address"), ("sponsor_name", "Sponsor"),
+                     ("borrowing_entity", "Borrowing entity"), ("transaction_type", "Transaction type"),
+                     ("purchase_price", "Purchase price"), ("loan_amount_requested", "Loan amount requested"),
+                     ("existing_debt", "Existing debt"), ("prior_year_months_covered", "Prior-year months (col C)"),
+                     ("current_year_months_covered", "Current-year months (col D)")]:
+        L.append(f"- {label}: {d.get(k) if d.get(k) not in (None, '') else '(blank)'}")
+    L += ["", "TAXES"]
+    for k, label in [("tax_mill_rate", "Tax rate (decimal)"), ("tax_special_assessments", "Fixed charges / special assessments"),
+                     ("tax_assessed_value", "Assessed value (refi D27 basis)")]:
+        L.append(f"- {label}: {d.get(k) or '(blank)'} — source: {d.get(k + '_source') or 'n/a'}")
+    L += ["", "RENT ROLL"]
+    for u in d.get("rent_roll") or []:
+        L.append(f"- {u.get('count', 0)} x {u.get('unit_type', '?')}/{u.get('baths', '?')} bath — avg {_mcp_money(u.get('avg_rent'))}"
+                 f" — rents: {', '.join(str(r) for r in (u.get('unit_rents') or []))}")
+    for v in d.get("vacant_units") or []:
+        L.append(f"- VACANT {v.get('unit', '')}: {v.get('note', '')}")
+    for f in d.get("flagged_units") or []:
+        L.append(f"- FLAGGED {f.get('unit', '')} ({_mcp_money(f.get('stated_rent'))}): {f.get('note', '')}")
+    for period, key in [("PRIOR YEAR (col C)", "prior_year_data"), ("CURRENT YEAR (col D)", "current_year_data")]:
+        block = d.get(key) or {}
+        rows = []
+        for section in ("income", "expenses"):
+            for cat, v in (block.get(section) or {}).items():
+                if (v or {}).get("amount"):
+                    src = "; ".join((v.get("source_lines") or [])[:6])
+                    rows.append(f"- {section[:-1] if section == 'expenses' else 'income'} / {cat}: {_mcp_money(v['amount'])} — {src}")
+        L += ["", period] + (rows or ["- (no data)"])
+    for key, label in [("unmapped_lines", "UNMAPPED"), ("excluded_lines", "EXCLUDED (financing/non-operating)")]:
+        if d.get(key):
+            L += ["", label] + [f"- {x}" for x in d[key]]
+    if d.get("capitalized_lines"):
+        L += ["", "CAPITAL ITEMS (excluded from expenses)"] + \
+             [f"- {c.get('line', '')} [{c.get('tag', '')}, {c.get('period', '')}]" for c in d["capitalized_lines"]]
+    return "\n".join(L)
+
+def mcp_prepare_sizer(borrower, property, mode="client", file_paths=None):
+    token = _mcp_token_or_raise()
+    b = _mcp_resolve_borrower(token, borrower, mode)
+    broot = f"{_mcp_parent_root(mode)}/{b}"
+    prop = _mcp_resolve_property(token, broot, property)
+    files, _ = _mcp_list_files_recursive(token, f"{broot}/{prop}")
+    files = [f for f in files if f["name"].lower().endswith((".pdf", ".xlsx", ".xlsm", ".xls", ".docx"))
+             and f["size"] <= MCP_MAX_FILE_BYTES]
+    if file_paths:
+        wanted = [_mcp_rel_path(x).lower() for x in file_paths]
+        chosen = [f for f in files if any(f["path"].lower() == w or f["path"].lower().endswith("/" + w)
+                                          or f["name"].lower() == w for w in wanted)]
+    else:
+        chosen = [f for f in files if _mcp_sizer_kind(f["name"]) and not f["name"].lower().startswith("sizer")]
+        chosen.sort(key=lambda f: list(SIZER_FILE_KW).index(_mcp_sizer_kind(f["name"])))
+        chosen = chosen[:8]
+    if not chosen:
+        return (f"No P&L, rent roll, tax bill, title profile or deal-terms files found in {b}/{prop}. "
+                "Use list_borrower_files and pass file_paths to choose the files.")
+    kinds = {_mcp_sizer_kind(f["name"]) for f in chosen}
+    payload = [{"filename": f["name"], "base64": base64.b64encode(_mcp_download(token, f["full_path"])).decode()}
+               for f in chosen]
+    with app.test_client() as c:
+        resp = c.post("/sizer-categorize", headers=_mcp_internal_headers(), json={"files": payload})
+        out = resp.get_json(silent=True) or {}
+    if resp.status_code != 200 or not out.get("ok"):
+        return f"Sizer categorization failed: {out.get('error') or resp.status_code}"
+    d = out["result"]
+    now = _time.time()
+    for k in [k for k, v in _SIZER_DRAFTS.items() if now - v["ts"] > _SIZER_DRAFT_TTL]:
+        _SIZER_DRAFTS.pop(k, None)
+    draft_id = secrets.token_hex(4)
+    _SIZER_DRAFTS[draft_id] = {"data": d, "borrower": b, "property": prop, "mode": (mode or "client").lower(), "ts": now}
+    missing = [k for k in ("P&L / operating statement", "Rent roll") if k not in kinds and not file_paths]
+    warn = ("\n\nNOTE: no " + " or ".join(missing) + " file was found by name — results may be incomplete.") if missing else ""
+    return _mcp_sizer_summary(draft_id, d, [f["path"] for f in chosen], b, prop) + warn
+
+def mcp_generate_sizer(draft_id, property_address=None, sponsor_name=None, borrowing_entity=None,
+                       transaction_type=None, purchase_price=None, loan_amount_requested=None, existing_debt=None,
+                       prior_year_months_covered=None, current_year_months_covered=None, mf_sqft=None,
+                       tax_mill_rate=None, tax_special_assessments=None, tax_assessed_value=None):
+    draft = _SIZER_DRAFTS.get((draft_id or "").strip())
+    if not draft:
+        return "That Sizer draft has expired or the server restarted. Run prepare_sizer again."
+    data = dict(draft["data"])
+    overrides = {"property_address": property_address, "sponsor_name": sponsor_name, "borrowing_entity": borrowing_entity,
+                 "transaction_type": transaction_type, "purchase_price": purchase_price,
+                 "loan_amount_requested": loan_amount_requested, "existing_debt": existing_debt,
+                 "prior_year_months_covered": prior_year_months_covered,
+                 "current_year_months_covered": current_year_months_covered, "mf_sqft": mf_sqft,
+                 "tax_mill_rate": tax_mill_rate, "tax_special_assessments": tax_special_assessments,
+                 "tax_assessed_value": tax_assessed_value}
+    changed = []
+    for k, v in overrides.items():
+        if v not in (None, ""):
+            data[k] = v
+            changed.append(k)
+    for k in ("prior_year_months_covered", "current_year_months_covered"):
+        try:
+            data[k] = float(data.get(k) or 12)
+        except (TypeError, ValueError):
+            data[k] = 12.0
+    # Guard against the 100x tax-rate mistake: a real rate is never over ~10%,
+    # so anything >= 0.5 was given as a percent (e.g. 1.1295) — convert it.
+    try:
+        rate = float(str(data.get("tax_mill_rate") or "").replace("%", ""))
+        if rate >= 0.5:
+            rate = rate / 100
+        data["tax_mill_rate"] = rate if rate else ""
+    except ValueError:
+        pass
+    if not data.get("property_address"):
+        data["property_address"] = draft["property"]
+    with app.test_client() as c:
+        resp = c.post("/sizer-generate", headers=_mcp_internal_headers(), json={"data": data, "account": "team"})
+        out = resp.get_json(silent=True) or {}
+    if resp.status_code != 200 or not out.get("ok"):
+        return f"Sizer generation failed: {out.get('error') or resp.status_code}"
+    token = _mcp_token_or_raise()
+    broot = f"{_mcp_parent_root(draft['mode'])}/{draft['borrower']}"
+    folder = f"{broot}/{draft['property']}" if draft["mode"] == "lead" else f"{broot}/{draft['property']}/Property Info"
+    dbx_ensure_folder_path(token, folder)
+    saved = dbx_upload(token, f"{folder}/{out['filename']}", base64.b64decode(out["base64"]))
+    return (f"Sizer saved to Dropbox: {saved}\n"
+            + (f"Corrections applied: {', '.join(changed)}\n" if changed else "")
+            + f"Tax rate used: {data.get('tax_mill_rate') or '(blank)'}; months covered: prior {data['prior_year_months_covered']:g}, "
+              f"current {data['current_year_months_covered']:g}.\n"
+            + "NOI, value, DCR, LTV and max loan are calculated by the Sizer's own formulas — open the file to see them. "
+              "Insurance, R&M, management, G&A and reserves in column G still need underwriter review.")
+
+def mcp_list_inbox():
+    token = _mcp_token_or_raise()
+    dbx_ensure_folder_path(token, STACKED_INBOX_PATH)
+    r = requests.post("https://api.dropboxapi.com/2/files/list_folder", headers=dbx_headers(token),
+                      json={"path": STACKED_INBOX_PATH, "recursive": False, "limit": 500}, timeout=30)
+    if r.status_code != 200:
+        raise RuntimeError(f"Could not read the inbox (HTTP {r.status_code}).")
+    files = sorted([e["name"] for e in r.json().get("entries", []) if e.get(".tag") == "file"], key=str.lower)
+    where = "Dropbox: Pacific Shore Capital/CLAUDE AI/STACKED FILES INBOX"
+    if not files:
+        return f"The inbox is empty. Drop files into {where}, then ask to file them for a borrower."
+    return f"{len(files)} file(s) waiting in {where}:\n" + "\n".join(f"- {n}" for n in files)
+
+def mcp_file_inbox_documents(borrower, mode="client", property="", file_names=None, new_borrower=False):
+    token = _mcp_token_or_raise()
+    mode = (mode or "client").lower()
+    if new_borrower:
+        b = _mcp_seg(borrower, "borrower")
+    else:
+        b = _mcp_resolve_borrower(token, borrower, mode)
+    prop = ""
+    if property:
+        try:
+            prop = _mcp_resolve_property(token, f"{_mcp_parent_root(mode)}/{b}", property)
+        except ValueError:
+            prop = _mcp_seg(property, "property")   # new property folder is fine — label-and-save creates it
+    r = requests.post("https://api.dropboxapi.com/2/files/list_folder", headers=dbx_headers(token),
+                      json={"path": STACKED_INBOX_PATH, "recursive": False, "limit": 500}, timeout=30)
+    if r.status_code != 200:
+        raise RuntimeError("Could not read the inbox — run list_inbox first.")
+    entries = [e for e in r.json().get("entries", []) if e.get(".tag") == "file"]
+    if file_names:
+        wanted = {n.strip().lower() for n in file_names}
+        entries = [e for e in entries if e["name"].lower() in wanted]
+    if not entries:
+        return "No matching files in the inbox."
+    lines, ok_count = [], 0
+    for e in entries[:25]:
+        name = e["name"]
+        if os.path.splitext(name)[1].lower() not in ALLOWED_UPLOAD_EXTS:
+            lines.append(f"✗ {name}: file type not supported (PDF, Excel, Word only) — left in inbox")
+            continue
+        try:
+            data = _mcp_download(token, e["path_display"])
+            with app.test_client() as c:
+                resp = c.post("/label-and-save", headers=_mcp_internal_headers(), json={
+                    "borrower": b, "account": "team", "mode": mode, "property_address": prop,
+                    "filename": name, "base64": base64.b64encode(data).decode()})
+                out = resp.get_json(silent=True) or {}
+            if resp.status_code != 200 or not out.get("ok"):
+                lines.append(f"✗ {name}: {out.get('error') or resp.status_code} — left in inbox")
+                continue
+            requests.post("https://api.dropboxapi.com/2/files/move_v2", headers=dbx_headers(token),
+                          json={"from_path": e["path_display"], "to_path": f"{STACKED_FILED_PATH}/{name}",
+                                "autorename": True}, timeout=30)
+            warn = "  ⚠ AI naming failed — kept original name" if out.get("ai_label_failed") else ""
+            lines.append(f"✓ {name} → {out.get('file_name')}  [{out.get('subfolder') or out.get('category') or 'saved'}]{warn}")
+            ok_count += 1
+        except Exception as ex:
+            lines.append(f"✗ {name}: {ex} — left in inbox")
+    more = f"\n({len(entries) - 25} more left in the inbox — run again to file them.)" if len(entries) > 25 else ""
+    return (f"Filed {ok_count} of {min(len(entries), 25)} file(s) for {b}" + (f" / {prop}" if prop else "") + ":\n"
+            + "\n".join(lines) + more + "\nOriginals were moved to STACKED FILES INBOX/_Filed as a backup.")
+
+_PROP = _mcp_s("Property folder name, e.g. '930 B St'")
+MCP_TOOLS.extend([
+    {"name": "prepare_sizer", "description": "Step 1 of the Sizer Calculator: reads the property's P&L, rent roll, tax bill, title profile and deal terms from Dropbox and returns a categorization DRAFT for the user to review. Nothing is saved. Always show the user the draft and ask for corrections before generate_sizer.",
+     "inputSchema": {"type": "object", "properties": {"borrower": _mcp_s("Borrower folder name"), "property": _PROP, "mode": _MODE,
+                    "file_paths": {"type": "array", "items": {"type": "string"},
+                                   "description": "Optional: exact files to use (paths from list_borrower_files). Default picks them automatically."}},
+                    "required": ["borrower", "property"]}},
+    {"name": "generate_sizer", "description": "Step 2 of the Sizer Calculator: fills PSC's real Sizer template from a reviewed draft (with any corrections) and saves it to the property's Property Info folder in Dropbox. Only call after the user has reviewed prepare_sizer's draft.",
+     "inputSchema": {"type": "object", "properties": {
+         "draft_id": _mcp_s("draft_id returned by prepare_sizer"),
+         "property_address": _mcp_s("Correction, if any"), "sponsor_name": _mcp_s("Correction, if any"),
+         "borrowing_entity": _mcp_s("Correction, if any"),
+         "transaction_type": _mcp_s("Purchase or Refinance", enum=["Purchase", "Refinance"]),
+         "purchase_price": _mcp_s("Correction, if any"), "loan_amount_requested": _mcp_s("Correction, if any"),
+         "existing_debt": _mcp_s("Correction, if any"),
+         "prior_year_months_covered": {"type": "number", "description": "Months in the prior-year P&L (usually 12)"},
+         "current_year_months_covered": {"type": "number", "description": "Months in the current-year/YTD P&L, decimals allowed (e.g. 8.5)"},
+         "mf_sqft": _mcp_s("Multifamily square footage, if known"),
+         "tax_mill_rate": _mcp_s("Tax rate as a decimal, e.g. 0.011295 for 1.1295%"),
+         "tax_special_assessments": _mcp_s("Fixed charges / special assessments total, e.g. 49.22"),
+         "tax_assessed_value": _mcp_s("Assessed value (Land + Improvements) for refinances")},
+         "required": ["draft_id"]}},
+    {"name": "list_inbox", "description": "Stacked Files: list files waiting in PSC's Dropbox STACKED FILES INBOX folder (CLAUDE AI/STACKED FILES INBOX).",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "file_inbox_documents", "description": "Stacked Files: AI-names each inbox file per PSC's naming convention and files it into the borrower's correct Dropbox folder (same as the Workbench's Stacked Files). Originals move to the inbox's _Filed folder.",
+     "inputSchema": {"type": "object", "properties": {
+         "borrower": _mcp_s("Borrower (or lead) folder name"), "mode": _MODE,
+         "property": _mcp_s("Optional property folder the files belong to"),
+         "file_names": {"type": "array", "items": {"type": "string"}, "description": "Optional: only these inbox files. Default: all."},
+         "new_borrower": {"type": "boolean", "description": "true only if this borrower has no Dropbox folder yet and one should be created"}},
+         "required": ["borrower"]}},
+])
+MCP_HANDLERS.update({"prepare_sizer": mcp_prepare_sizer, "generate_sizer": mcp_generate_sizer,
+                     "list_inbox": mcp_list_inbox, "file_inbox_documents": mcp_file_inbox_documents})
+MCP_INSTRUCTIONS += (" Sizer Calculator: prepare_sizer → show the draft to the user and get corrections → generate_sizer. "
+                     "Stacked Files: the user drops files in CLAUDE AI/STACKED FILES INBOX, then list_inbox → file_inbox_documents.")
+
+
 def _mcp_handle(msg):
     if not isinstance(msg, dict):
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
