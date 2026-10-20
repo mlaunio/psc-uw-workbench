@@ -66,7 +66,7 @@ def load_config():
     for key in ["ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_MODEL_INCOME",
                 "DROPBOX_TOKEN_TEAM", "DROPBOX_TOKEN_UWM", "DROPBOX_TOKEN",
                 "DROPBOX_APP_KEY", "DROPBOX_APP_SECRET", "DROPBOX_REFRESH_TOKEN",
-                "SITE_PASSWORD", "PORT",
+                "SITE_PASSWORD", "PORT", "MCP_TOKEN",
                 "MICROSOFT_CLIENT_ID", "MICROSOFT_CLIENT_SECRET",
                 "MICROSOFT_TENANT_ID", "MICROSOFT_REFRESH_TOKEN"]:
         val = os.environ.get(key)
@@ -426,8 +426,13 @@ def classify_document(doc_type, file_name, ai_property_address, ai_category,
     # These document types are ALWAYS borrower-level, regardless of what the
     # AI guessed for property_address — misfiling them into a property folder
     # is worse clutter than a slightly-too-eager "+ Financials" placement.
+    # CONFIRMED BUG: this list used to include a bare "llc", and it was
+    # checked BEFORE tax_kw — so any tax return that named an LLC (e.g.
+    # "2025 1065 - Daimler 1 LLC.pdf", "2025 K-1 - Main St LLC.pdf") got
+    # forced into Entity Docs. An LLC name alone doesn't make something an
+    # entity document. Removed "llc" and moved the tax check first below.
     entity_kw = ["trust cert", "entity doc", "operating agreement", "articles of",
-                 "ein letter", "llc", "trust formation"]
+                 "ein letter", "trust formation"]
     tax_kw = ["1040", "1065", "1120", "k-1", "k1 ", "tax return", "tax transcript",
               "schedule c", "1099"]
     bank_kw = ["bank statement", "asset statement", "brokerage statement",
@@ -461,10 +466,12 @@ def classify_document(doc_type, file_name, ai_property_address, ai_category,
     # owner-user operating business, which the Business-bucket logic above
     # already handles separately).
 
-    if any(k in blob for k in entity_kw):
-        return "", "", "", "Entity Docs", "", ""
+    # Tax returns checked FIRST — a 1065/1040/1120/K-1 always belongs in
+    # Tax Returns, even when it names an LLC or entity.
     if any(k in blob for k in tax_kw):
         return "", "", "", "Tax Returns", "", ""
+    if any(k in blob for k in entity_kw):
+        return "", "", "", "Entity Docs", "", ""
     if any(k in blob for k in bank_kw):
         return "", "", "", "Bank Statements", "", ""
 
@@ -2938,6 +2945,353 @@ def generate_preuw_pdf():
     return send_file(buf, as_attachment=True,
                      download_name=f"{safe}_PreUW_Analysis.pdf",
                      mimetype="application/pdf")
+
+
+# ═════════════════════════════════════════════════════════════
+#  PSC WORKBENCH CONNECTOR (MCP) — lets Claude.ai use the Workbench
+# ═════════════════════════════════════════════════════════════
+# Krystle adds this in Claude.ai → Settings → Connectors → Add custom
+# connector, using the URL:  https://psc-uw-workbench.onrender.com/mcp/<MCP_TOKEN>
+# MCP_TOKEN is a long random secret set as a Render environment variable.
+# If MCP_TOKEN is not set, the connector is OFF (every request returns 404).
+#
+# Design: tools work on files ALREADY in the PSC Dropbox — Claude in chat
+# can't hand PDFs to a remote tool, so the Workbench pulls them itself.
+# Read-only except run_pre_uw (which only reads files and returns text).
+MCP_TOKEN = CFG.get("MCP_TOKEN", "").strip()
+MCP_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
+MCP_MAX_READ_CHARS = 50_000
+MCP_MAX_FILE_BYTES = 25 * 1024 * 1024
+MCP_READABLE_EXTS = (".pdf", ".xlsx", ".xlsm", ".xls", ".docx", ".txt", ".md", ".csv")
+
+MCP_INSTRUCTIONS = (
+    "PSC Workbench for Pacific Shore Capital (commercial mortgage brokerage). "
+    "Client files live in Dropbox as: <Borrower>/+ Financials (Bank Statements, Tax Returns, Business - <Entity>), "
+    "<Borrower>/+ Entity Docs, and <Borrower>/<Property Address>/{Due Diligence, Escrow Title Insurance, "
+    "Lender Forms, Lines of Credit, Property Info}. Leads/prospects live under '+ Financing Quotes' (use mode='lead'). "
+    "Typical flow: find_borrowers → list_borrower_files → read_document. Use get_lender_reference for lender fees, "
+    "loss payee and contacts, get_psc_reference for PSC's needs list or a Perfect File benchmark, and run_pre_uw "
+    "for PSC's full 12-section Pre-UW analysis on a borrower's Dropbox folder (slow: several minutes)."
+)
+
+def _mcp_seg(value, label):
+    v = (value or "").strip()
+    if not v or "/" in v or "\\" in v or v in (".", "..") or ".." in v.split("/"):
+        raise ValueError(f"Invalid {label}: {value!r}")
+    return v
+
+def _mcp_rel_path(value):
+    parts = [p for p in (value or "").replace("\\", "/").split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise ValueError(f"Invalid file path: {value!r}")
+    return "/".join(parts)
+
+def _mcp_parent_root(mode):
+    base = DROPBOX_BASE["team"]
+    return f"{base}/{LEADS_ROOT}" if (mode or "client").lower() == "lead" else base
+
+def _mcp_token_or_raise():
+    tok = dropbox_token("team")
+    if not tok:
+        raise RuntimeError("Dropbox is not configured on the Workbench server.")
+    return tok
+
+def _mcp_resolve_borrower(token, borrower, mode):
+    """Case-insensitive match against real folder names, so Claude doesn't
+    have to get capitalization/punctuation exactly right."""
+    name = _mcp_seg(borrower, "borrower")
+    names = dbx_list_folder_names(token, _mcp_parent_root(mode))
+    if (mode or "client").lower() != "lead":
+        names = [n for n in names if not n.startswith("+")]
+    for n in names:
+        if n == name:
+            return n
+    for n in names:
+        if n.lower() == name.lower():
+            return n
+    norm = _normalize_address(name)
+    for n in names:
+        if _normalize_address(n) == norm:
+            return n
+    close = [n for n in names if name.lower() in n.lower()][:10]
+    hint = f" Close matches: {', '.join(close)}." if close else " Use find_borrowers to search."
+    raise ValueError(f"No borrower folder named '{borrower}'.{hint}")
+
+def _mcp_list_files_recursive(token, root, limit=500):
+    files = []
+    r = requests.post("https://api.dropboxapi.com/2/files/list_folder", headers=dbx_headers(token),
+                      json={"path": root, "recursive": True, "limit": 2000,
+                            "include_non_downloadable_files": False}, timeout=30)
+    if r.status_code != 200:
+        raise RuntimeError(f"Dropbox listing failed (HTTP {r.status_code}): {r.text[:200]}")
+    data = r.json()
+    while True:
+        for e in data.get("entries", []):
+            if e.get(".tag") == "file":
+                files.append(e)
+        if not data.get("has_more") or len(files) >= limit:
+            break
+        r = requests.post("https://api.dropboxapi.com/2/files/list_folder/continue",
+                          headers=dbx_headers(token), json={"cursor": data["cursor"]}, timeout=30)
+        if r.status_code != 200:
+            break
+        data = r.json()
+    prefix = root.rstrip("/").lower() + "/"
+    out = []
+    for e in files[:limit]:
+        pd = e.get("path_display", "")
+        rel = pd[len(prefix):] if pd.lower().startswith(prefix) else e.get("name", "")
+        out.append({"path": rel, "name": e.get("name", ""), "size": e.get("size", 0),
+                    "modified": (e.get("server_modified") or "")[:10], "full_path": pd})
+    out.sort(key=lambda f: f["path"].lower())
+    return out, len(files) >= limit
+
+def _mcp_download(token, full_path):
+    h = dbx_headers(token)
+    h.pop("Content-Type", None)
+    h["Dropbox-API-Arg"] = json.dumps({"path": full_path})
+    r = requests.post("https://content.dropboxapi.com/2/files/download", headers=h, timeout=120)
+    if r.status_code != 200:
+        raise RuntimeError(f"Dropbox download failed (HTTP {r.status_code}): {r.text[:200]}")
+    return r.content
+
+def _mcp_extract_text(name, data):
+    n = name.lower()
+    if n.endswith(".pdf"):
+        txt = parse_with_pypdf(data, name)
+        return txt or ("[This PDF is scanned/image-only — no text layer to read. "
+                       "Ask the user to upload it to the chat directly if its contents are needed.]")
+    if n.endswith((".xlsx", ".xlsm", ".xls")):
+        return extract_xlsx_text(data, max_sheets=8, max_rows=250, max_cols=30) or "[Spreadsheet had no readable text.]"
+    if n.endswith(".docx"):
+        return extract_docx_text(data) or "[Word document had no readable text.]"
+    if n.endswith((".txt", ".md", ".csv")):
+        return data.decode("utf-8", errors="replace")
+    return f"[{name}: file type not readable through the connector.]"
+
+# ── Tool implementations ──────────────────────────────────────
+def mcp_find_borrowers(search="", mode="client"):
+    token = _mcp_token_or_raise()
+    names = dbx_list_folder_names(token, _mcp_parent_root(mode))
+    if (mode or "client").lower() != "lead":
+        names = [n for n in names if not n.startswith("+")]
+    q = (search or "").strip().lower()
+    hits = sorted([n for n in names if q in n.lower()] if q else names, key=str.lower)
+    label = "leads/prospects" if (mode or "").lower() == "lead" else "client borrowers"
+    if not hits:
+        return f"No {label} matching '{search}'. ({len(names)} total {label} in Dropbox.)"
+    shown = hits[:150]
+    more = f"\n…and {len(hits) - 150} more — narrow the search." if len(hits) > 150 else ""
+    return f"{len(hits)} {label}" + (f" matching '{search}'" if q else "") + ":\n" + "\n".join(f"- {n}" for n in shown) + more
+
+def mcp_list_properties(borrower, mode="client"):
+    token = _mcp_token_or_raise()
+    b = _mcp_resolve_borrower(token, borrower, mode)
+    names = dbx_list_folder_names(token, f"{_mcp_parent_root(mode)}/{b}")
+    props = sorted([n for n in names if not n.startswith("+")], key=str.lower)
+    special = sorted([n for n in names if n.startswith("+")], key=str.lower)
+    out = [f"Borrower folder: {b}", "Property folders:" if props else "Property folders: (none)"]
+    out += [f"- {p}" for p in props]
+    if special:
+        out.append("Borrower-level folders: " + ", ".join(special))
+    return "\n".join(out)
+
+def mcp_list_borrower_files(borrower, mode="client", subfolder=""):
+    token = _mcp_token_or_raise()
+    b = _mcp_resolve_borrower(token, borrower, mode)
+    root = f"{_mcp_parent_root(mode)}/{b}"
+    if subfolder:
+        root = f"{root}/{_mcp_rel_path(subfolder)}"
+    files, capped = _mcp_list_files_recursive(token, root)
+    if not files:
+        return f"No files found under {b}" + (f"/{subfolder}" if subfolder else "") + "."
+    lines = [f"Files under {b}" + (f"/{subfolder}" if subfolder else "") + f" ({len(files)}):"]
+    for f in files:
+        kb = max(1, f["size"] // 1024)
+        lines.append(f"- {f['path']}  ({kb:,} KB, {f['modified']})")
+    if capped:
+        lines.append("…list capped at 500 files — pass a subfolder to narrow it.")
+    lines.append("Use read_document with the path exactly as shown (relative to the borrower folder"
+                 + (f", including the '{subfolder}/' prefix" if subfolder else "") + ").")
+    return "\n".join(lines)
+
+def mcp_read_document(borrower, file_path, mode="client"):
+    token = _mcp_token_or_raise()
+    b = _mcp_resolve_borrower(token, borrower, mode)
+    rel = _mcp_rel_path(file_path)
+    name = rel.split("/")[-1]
+    if not name.lower().endswith(MCP_READABLE_EXTS):
+        return f"{name}: this file type can't be read through the connector (supported: {', '.join(MCP_READABLE_EXTS)})."
+    data = _mcp_download(token, f"{_mcp_parent_root(mode)}/{b}/{rel}")
+    if len(data) > MCP_MAX_FILE_BYTES:
+        return f"{name} is too large to read through the connector ({len(data)//1048576} MB)."
+    text = _mcp_extract_text(name, data)
+    if len(text) > MCP_MAX_READ_CHARS:
+        text = text[:MCP_MAX_READ_CHARS] + f"\n\n[… truncated — document is {len(text):,} characters; first {MCP_MAX_READ_CHARS:,} shown]"
+    return f"[Document: {b}/{rel}]\n\n{text}"
+
+def mcp_get_lender_reference(lender=""):
+    kb = get_psc_kb()
+    if not kb:
+        _PSC_KB_CACHE["loaded_at"] = 0.0   # don't sit on a cached failure
+        kb = get_psc_kb()
+    if not kb:
+        return "Lender reference could not be loaded from Dropbox (CLAUDE AI/LENDER REFERENCE)."
+    sections = kb.split("\n\n---\n\n")
+    if lender and lender.strip():
+        q = lender.strip().lower()
+        hits = [s for s in sections if q in s.lower()]
+        if not hits:
+            names = [s.split("\n", 1)[0].replace("## ", "").strip() for s in sections]
+            return f"No lender reference mentions '{lender}'. Lenders on file: {', '.join(names)}."
+        return "\n\n---\n\n".join(hits)[:MCP_MAX_READ_CHARS]
+    return kb[:MCP_MAX_READ_CHARS]
+
+def mcp_get_psc_reference(kind, property_type=""):
+    k = (kind or "").strip().lower().replace(" ", "_")
+    if k == "needs_list":
+        txt = fetch_psc_needs_list()
+        return txt or "PSC Needs List could not be loaded from Dropbox (CLAUDE AI root)."
+    if k == "perfect_file":
+        cat = detect_perfect_file_category(property_type, "") or (property_type if property_type in _PERFECT_FILE_FILENAME_MAP else "")
+        if not cat:
+            return ("Specify property_type — one of: " + ", ".join(_PERFECT_FILE_FILENAME_MAP) +
+                    ". Note: Perfect Files are reference deals chosen for completeness and not yet formally signed off by PSC.")
+        txt = fetch_perfect_file(cat)
+        return (f"[Perfect File — {cat}. Note: chosen for completeness, not yet formally signed off by PSC as the benchmark.]\n\n{txt}"
+                if txt else f"Perfect File for {cat} could not be loaded from Dropbox.")
+    return "kind must be 'needs_list' or 'perfect_file'."
+
+def mcp_run_pre_uw(borrower, mode="client", property="", purpose="", loan_amount="", purchase_price="",
+                   fico="", property_type="", occupancy="", notes=""):
+    token = _mcp_token_or_raise()
+    b = _mcp_resolve_borrower(token, borrower, mode)
+    root = f"{_mcp_parent_root(mode)}/{b}"
+    files, _ = _mcp_list_files_recursive(token, root)
+    if property:
+        p = property.strip().lower()
+        files = [f for f in files if f["path"].lower().startswith(p + "/")
+                 or f["path"].startswith("+ ")]   # that property + borrower-level folders
+    files = [f for f in files if f["name"].lower().endswith(MCP_READABLE_EXTS) and f["size"] <= MCP_MAX_FILE_BYTES]
+    if not files:
+        return f"No readable documents found for {b}" + (f" / {property}" if property else "") + "."
+    files = files[:30]
+    docs = []
+    for f in files:
+        try:
+            docs.append({"name": f["name"], "base64": base64.b64encode(_mcp_download(token, f["full_path"])).decode()})
+        except Exception as e:
+            print(f"  ~ MCP pre-uw skip {f['path']}: {e}")
+    headers = {}
+    if SITE_PASSWORD.strip():
+        headers["X-Session-Token"] = _make_hmac(SITE_PASSWORD.strip())
+    with app.test_client() as c:
+        resp = c.post("/pre-uw", headers=headers, json={
+            "borrower": b, "purpose": purpose, "price": purchase_price, "loan_amount": loan_amount,
+            "down_pct": "", "fico": fico, "prop_type": property_type, "occupancy": occupancy,
+            "notes": notes, "documents": docs, "income_calc_result": ""})
+        raw = resp.get_data(as_text=True)
+    if resp.status_code != 200:
+        return f"Pre-UW failed (HTTP {resp.status_code}): {raw[:500]}"
+    parts, err = [], ""
+    for line in raw.splitlines():
+        if line.startswith("data:"):
+            try:
+                d = json.loads(line[5:].strip())
+            except Exception:
+                continue
+            if d.get("chunk"):
+                parts.append(d["chunk"])
+            if d.get("error"):
+                err = d["error"]
+    if err and not parts:
+        return f"Pre-UW failed: {err}"
+    used = "\n".join(f"- {f['path']}" for f in files)
+    return f"[PSC Pre-UW Analysis — {b}" + (f" / {property}" if property else "") + f"]\nDocuments used ({len(files)}):\n{used}\n\n" + "".join(parts)
+
+def _mcp_s(desc, **extra):
+    return {"type": "string", "description": desc, **extra}
+
+_MODE = _mcp_s("'client' (default) for client folders, 'lead' for + Financing Quotes prospects.", enum=["client", "lead"])
+MCP_TOOLS = [
+    {"name": "find_borrowers", "description": "Search PSC's Dropbox for borrower (client) or lead folder names. Partial, case-insensitive match.",
+     "inputSchema": {"type": "object", "properties": {"search": _mcp_s("Part of the name, e.g. 'neufeld'. Blank lists all."), "mode": _MODE}}},
+    {"name": "list_properties", "description": "List a borrower's property folders (and borrower-level folders like + Financials).",
+     "inputSchema": {"type": "object", "properties": {"borrower": _mcp_s("Borrower folder name"), "mode": _MODE}, "required": ["borrower"]}},
+    {"name": "list_borrower_files", "description": "List every file in a borrower's Dropbox folder (or one subfolder), with sizes and dates.",
+     "inputSchema": {"type": "object", "properties": {"borrower": _mcp_s("Borrower folder name"), "mode": _MODE,
+                    "subfolder": _mcp_s("Optional, e.g. '930 B St' or '+ Financials/Bank Statements'")}, "required": ["borrower"]}},
+    {"name": "read_document", "description": "Read the text of a PDF, Excel, Word, CSV or text file in a borrower's folder. Scanned PDFs without a text layer can't be read.",
+     "inputSchema": {"type": "object", "properties": {"borrower": _mcp_s("Borrower folder name"),
+                    "file_path": _mcp_s("Path relative to the borrower folder, exactly as shown by list_borrower_files"), "mode": _MODE},
+                    "required": ["borrower", "file_path"]}},
+    {"name": "get_lender_reference", "description": "PSC's lender reference: fees, loss payee/mortgagee clause, contacts, requirements. Optionally filter to one lender.",
+     "inputSchema": {"type": "object", "properties": {"lender": _mcp_s("Optional lender name, e.g. 'Axos'")}}},
+    {"name": "get_psc_reference", "description": "PSC internal references: the borrower Needs List, or a Perfect File (benchmark document set) by property type.",
+     "inputSchema": {"type": "object", "properties": {"kind": _mcp_s("Which reference", enum=["needs_list", "perfect_file"]),
+                    "property_type": _mcp_s("For perfect_file: Multi-Family, Commercial, Owner-User, or Construction")}, "required": ["kind"]}},
+    {"name": "run_pre_uw", "description": "Run PSC's full 12-section Pre-UW analysis on documents already in a borrower's Dropbox folder. Takes several minutes. If property is given, uses that property's folder plus + Financials and + Entity Docs.",
+     "inputSchema": {"type": "object", "properties": {"borrower": _mcp_s("Borrower folder name"), "mode": _MODE,
+                    "property": _mcp_s("Optional property folder name, e.g. '930 B St'"),
+                    "purpose": _mcp_s("e.g. Purchase, Refinance, Cash-Out"), "loan_amount": _mcp_s("Requested loan amount"),
+                    "purchase_price": _mcp_s("Purchase price or value"), "fico": _mcp_s("Credit score"),
+                    "property_type": _mcp_s("e.g. Multi-Family, Mixed-Use, Retail"), "occupancy": _mcp_s("e.g. Investment, Owner-User"),
+                    "notes": _mcp_s("Any other deal notes")}, "required": ["borrower"]}},
+]
+MCP_HANDLERS = {
+    "find_borrowers": mcp_find_borrowers, "list_properties": mcp_list_properties,
+    "list_borrower_files": mcp_list_borrower_files, "read_document": mcp_read_document,
+    "get_lender_reference": mcp_get_lender_reference, "get_psc_reference": mcp_get_psc_reference,
+    "run_pre_uw": mcp_run_pre_uw,
+}
+
+def _mcp_handle(msg):
+    if not isinstance(msg, dict):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
+    method, mid = msg.get("method"), msg.get("id")
+    if method is None or mid is None:     # notification or client response — no reply
+        return None
+    def ok(result): return {"jsonrpc": "2.0", "id": mid, "result": result}
+    if method == "initialize":
+        asked = (msg.get("params") or {}).get("protocolVersion", "")
+        return ok({"protocolVersion": asked if asked in MCP_PROTOCOL_VERSIONS else MCP_PROTOCOL_VERSIONS[0],
+                   "capabilities": {"tools": {"listChanged": False}},
+                   "serverInfo": {"name": "psc-workbench", "version": "1.0"},
+                   "instructions": MCP_INSTRUCTIONS})
+    if method == "ping":
+        return ok({})
+    if method == "tools/list":
+        return ok({"tools": MCP_TOOLS})
+    if method == "tools/call":
+        params = msg.get("params") or {}
+        fn = MCP_HANDLERS.get(params.get("name"))
+        if not fn:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"Unknown tool: {params.get('name')}"}}
+        try:
+            text = fn(**(params.get("arguments") or {}))
+            print(f"  OK MCP {params.get('name')}")
+            return ok({"content": [{"type": "text", "text": text}], "isError": False})
+        except TypeError as e:
+            return ok({"content": [{"type": "text", "text": f"Bad arguments: {e}"}], "isError": True})
+        except Exception as e:
+            print(f"  ~ MCP {params.get('name')} failed: {e}")
+            return ok({"content": [{"type": "text", "text": f"Error: {e}"}], "isError": True})
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+
+@app.route("/mcp/<path:token>", methods=["GET", "POST", "DELETE", "OPTIONS"])
+def mcp_endpoint(token):
+    if not MCP_TOKEN or not secrets.compare_digest(token.encode(), MCP_TOKEN.encode()):
+        return "Not found", 404
+    if request.method != "POST":
+        return Response("", status=405, headers={"Allow": "POST"})
+    body = request.get_json(silent=True)
+    if body is None:
+        return jsonify({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}), 400
+    if isinstance(body, list):
+        replies = [r for r in (_mcp_handle(m) for m in body) if r is not None]
+        return (jsonify(replies), 200) if replies else ("", 202)
+    reply = _mcp_handle(body)
+    return (jsonify(reply), 200) if reply is not None else ("", 202)
 
 
 if __name__ == "__main__":
