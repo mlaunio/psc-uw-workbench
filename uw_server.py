@@ -76,8 +76,8 @@ def load_config():
 
 CFG               = load_config()
 ANTHROPIC_API_KEY = CFG.get("ANTHROPIC_API_KEY", "")
-ANTHROPIC_MODEL        = CFG.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
-ANTHROPIC_MODEL_INCOME = CFG.get("ANTHROPIC_MODEL_INCOME", "claude-opus-4-5")
+ANTHROPIC_MODEL        = CFG.get("ANTHROPIC_MODEL", "claude-opus-5-5")
+ANTHROPIC_MODEL_INCOME = CFG.get("ANTHROPIC_MODEL_INCOME", "claude-opus-5-5")
 SITE_PASSWORD     = CFG.get("SITE_PASSWORD", "")
 PORT              = int(CFG.get("PORT", os.environ.get("PORT", "5833")))
 
@@ -980,7 +980,7 @@ def kb_ask():
                 'anthropic-version': '2023-06-01',
             },
             json={
-                'model': 'claude-sonnet-4-6',
+                'model': ANTHROPIC_MODEL,
                 'max_tokens': 1500,
                 'system': system_prompt,
                 'messages': messages,
