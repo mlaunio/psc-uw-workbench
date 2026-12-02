@@ -105,12 +105,13 @@ def fetch_psc_lender_reference() -> str:
     """Fetch all .md lender reference files from PSC LENDER REFERENCE folder in Dropbox.
     Returns combined markdown text, or empty string on failure. Never raises."""
     try:
-        token = CFG.get("DROPBOX_TOKEN_TEAM") or CFG.get("DROPBOX_TOKEN") or ""
+        token = dropbox_token("team")   # was a static config token Render doesn't have
         if not token:
             print("  ~ PSC KB: no Dropbox token available")
             return ""
 
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        # dbx_headers adds the team-space root; without it /PSC Team Folder/... is not found
+        headers = dbx_headers(token)
 
         resp = requests.post(
             "https://api.dropboxapi.com/2/files/list_folder",
@@ -1415,7 +1416,8 @@ def fetch_perfect_file(category: str) -> str:
             return ""
         filename = _PERFECT_FILE_FILENAME_MAP[category]
         path = f"{PSC_PERFECT_FILES_PATH}/{filename}"
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        # dbx_headers adds the team-space root; without it /PSC Team Folder/... is not found
+        headers = dbx_headers(token)
 
         link_resp = requests.post(
             "https://api.dropboxapi.com/2/files/get_temporary_link",
@@ -1458,7 +1460,8 @@ def fetch_psc_needs_list() -> str:
         token = dropbox_token("team")
         if not token:
             return ""
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        # dbx_headers adds the team-space root; without it /PSC Team Folder/... is not found
+        headers = dbx_headers(token)
 
         list_resp = requests.post(
             "https://api.dropboxapi.com/2/files/list_folder",
@@ -1845,6 +1848,17 @@ def sizer_categorize_route():
                 continue
             if text.strip():
                 content_blocks.append({"type": "text", "text": f"[Document: {filename}]\n\n{text[:15000]}"})
+            elif ext == ".pdf" and len(file_bytes) <= 20 * 1024 * 1024:
+                # CONFIRMED BUG: scanned/image-only PDFs (no text layer) were
+                # silently skipped, so e.g. a scanned rent roll produced a
+                # Sizer with no units and no warning. Send the PDF itself —
+                # Claude reads scanned pages directly.
+                content_blocks.append({"type": "text", "text": f"[Document: {filename} — scanned PDF, read from the page images below]"})
+                content_blocks.append({"type": "document", "source": {
+                    "type": "base64", "media_type": "application/pdf",
+                    "data": base64.b64encode(file_bytes).decode()}})
+            else:
+                print(f"  ~ sizer-categorize: {filename} has no readable text and was skipped")
 
         if not content_blocks:
             return jsonify({"error": "no readable content in uploaded files"}), 400
