@@ -1477,7 +1477,8 @@ def fetch_psc_needs_list() -> str:
         match = next(
             (e for e in entries if e.get(".tag") == "file"
              and e.get("name", "").endswith(".md")
-             and "needs list" in e.get("name", "").lower()),
+             # file is "PSC_Needs_List.md" — treat _ and - as spaces so it matches
+             and "needs list" in e.get("name", "").lower().replace("_", " ").replace("-", " ")),
             None
         )
         if not match:
